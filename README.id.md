@@ -31,6 +31,12 @@ Berkas aplikasi belum ditandatangani, sehingga Windows SmartScreen dapat menampi
 
 Buka **Pengaturan Windows > Aplikasi > Aplikasi terpasang**, pilih **Aksera**, lalu klik **Copot pemasangan**. Pencopot akan membersihkan sisa font uji sementara (`aksera.exe --uninstall-cleanup`) dan menanyakan apakah pengaturan, riwayat, serta kunci API di `%APPDATA%\Aksera` dan Windows Credential Manager juga ingin dihapus (pilihan awal Tidak). Folder proyek font tetap aman.
 
+## Pembaruan
+
+- Buka **Pengaturan > Pembaruan** (atau tekan `Ctrl+K` lalu pilih **Periksa pembaruan**) untuk memeriksa rilis stabil terbaru di GitHub.
+- **Privasi:** pemeriksaan otomatis saat aplikasi dibuka mati sejak awal (`Periksa otomatis saat dibuka`). Saat memeriksa manual atau mengaktifkan pemeriksaan otomatis, Aksera hanya mengirim satu permintaan ke API publik GitHub Releases (`Finarfin12/aksera`) tanpa cookie, tanpa ID pengguna, dan tanpa telemetri.
+- **Verifikasi dan pemasangan:** unduhan dibatasi hanya ke URL rilis resmi `Finarfin12/aksera` (wajib HTTPS, maksimal 5 pengalihan, maksimal 200 MB) dan diverifikasi terhadap `SHA256SUMS.txt` di folder sementara sebelum dipindah ke folder Unduhan. Pada versi terpasang, Aksera menanyakan simpan bila ada perubahan yang belum disimpan, menjalankan pemasang, lalu menutup diri. Pada versi portabel, Aksera membuka Explorer ke berkas ZIP agar diekstrak ke folder baru tanpa menghapus pengaturan dan kunci API.
+
 ## Alur kerja
 
 - Buat proyek atau buka folder UFO lewat dialog Windows. Edit glyph lalu simpan dari menu Proyek. Penyimpanan menyiapkan salinan dan membacanya kembali sebelum mengganti tujuan; perubahan dari luar ditolak. Jurnal pemulihan mengembalikan proyek lengkap sebelumnya bila proses terputus. Salinan pemulihan terpisah diperbarui setelah 60 detik pekerjaan belum disimpan.

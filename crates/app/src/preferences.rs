@@ -24,9 +24,10 @@ pub struct Preferences {
     pub autosave: bool, pub interval: u64, pub backups: usize,
     pub grid: bool, pub metrics: bool, pub guides: bool, pub grid_step: f64,
     pub guide_font: String, pub overshoot: f64, pub point_size: f32, pub handle_size: f32,
+    pub auto_check_update: bool,
     pub shortcuts: BTreeMap<String,String>,
 }
-impl Default for Preferences {fn default()->Self {Self {startup_mode:2,reopen:false,ui_size:100,coordinates:true,autosave:false,interval:1,backups:3,grid:true,metrics:true,guides:true,grid_step:25.,guide_font:"segoeui.ttf".into(),overshoot:1.5,point_size:4.,handle_size:3.,shortcuts:BTreeMap::new()}}}
+impl Default for Preferences {fn default()->Self {Self {startup_mode:2,reopen:false,ui_size:100,coordinates:true,autosave:false,interval:1,backups:3,grid:true,metrics:true,guides:true,grid_step:25.,guide_font:"segoeui.ttf".into(),overshoot:1.5,point_size:4.,handle_size:3.,auto_check_update:false,shortcuts:BTreeMap::new()}}}
 impl Preferences {pub fn normalize(&mut self) {
     self.startup_mode=self.startup_mode.min(2); if ![90,100,110,125].contains(&self.ui_size){self.ui_size=100;}
     if ![1,2,5,10].contains(&self.interval){self.interval=1;} self.backups=self.backups.min(10);
@@ -320,7 +321,7 @@ impl EditorApp {
             ui.set_width(720.);ui.set_min_height(500.);
             ui.horizontal(|ui|{ui.heading(text::get("SETTINGS"));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if close_button(ui).clicked(){self.stage.preferences_open=false;}});});ui.separator();
             ui.horizontal_top(|ui|{
-                ui.vertical(|ui|{ui.set_width(155.);ui.add(egui::TextEdit::singleline(&mut self.stage.preferences_search).desired_width(150.).hint_text(text::SEARCH_COMMAND()));for(i,key)in["GENERAL","APPEARANCE","SAVING","CANVAS","SHORTCUTS","AI"].iter().enumerate(){if text::get(key).to_lowercase().contains(&self.stage.preferences_search.to_lowercase())&&ui.selectable_label(self.stage.preferences_section==i,text::get(key)).clicked(){self.stage.preferences_section=i;}}});
+                ui.vertical(|ui|{ui.set_width(155.);ui.add(egui::TextEdit::singleline(&mut self.stage.preferences_search).desired_width(150.).hint_text(text::SEARCH_COMMAND()));for(i,key)in["GENERAL","APPEARANCE","SAVING","CANVAS","SHORTCUTS","AI","UPDATES"].iter().enumerate(){if text::get(key).to_lowercase().contains(&self.stage.preferences_search.to_lowercase())&&ui.selectable_label(self.stage.preferences_section==i,text::get(key)).clicked(){self.stage.preferences_section=i;}}});
                 ui.separator();ui.vertical(|ui|{ui.set_width(525.);egui::ScrollArea::vertical().max_height(410.).show(ui,|ui|{
                     match self.stage.preferences_section {
                         0=>{
@@ -339,7 +340,8 @@ impl EditorApp {
                             for c in commands::COMMANDS.iter().filter(|c|commands::available(c,self.stage.settings.pro)&&commands::plain(c.key).to_lowercase().contains(&self.stage.shortcut_search.to_lowercase())){let shortcut=self.shortcut(c);ui.horizontal(|ui|{ui.add_sized([210.,24.],egui::Label::new(commands::plain(c.key)));if ui.add_enabled(self.stage.settings.pro,egui::Button::new(if shortcut.is_empty(){"-"}else{&shortcut})).clicked(){self.stage.shortcut_capture=Some(c.id.into());self.stage.shortcut_error=false;}});}
                             if ui.add_enabled(self.stage.settings.pro,egui::Button::new(text::get("RESET_ALL"))).clicked(){self.stage.settings.preferences.shortcuts.clear();self.stage.shortcut_capture=None;self.stage.shortcut_error=false;}
                         }
-                        _=>{self.ai_settings_ui(ui);}
+                        5=>{self.ai_settings_ui(ui);}
+                        _=>{self.update_settings_ui(ui);}
                     }
                     ui.separator();if self.stage.preferences_section < 5 && ui.button(text::get("RESET_SECTION")).clicked(){let d=Preferences::default();let p=&mut self.stage.settings.preferences;match self.stage.preferences_section{0=>{p.startup_mode=d.startup_mode;p.reopen=d.reopen;self.stage.settings.english=Some(stage2::windows_english());text::set_english(self.stage.settings.english.unwrap());},1=>{p.ui_size=d.ui_size;p.coordinates=d.coordinates;self.stage.settings.dark=None;self.stage.settings.layout.rulers=true;},2=>{p.autosave=d.autosave;p.interval=d.interval;p.backups=d.backups;},3=>{p.grid=d.grid;p.metrics=d.metrics;p.guides=d.guides;p.grid_step=d.grid_step;p.guide_font=d.guide_font;p.overshoot=d.overshoot;p.point_size=d.point_size;p.handle_size=d.handle_size;},_=>{if self.stage.settings.pro{p.shortcuts.clear();}}}}
                 });});

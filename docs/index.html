@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aksera: Offline Windows Font Editor</title>
+  <meta name="description" content="Draw cubic contours, check geometry, import SVG or TTF/OTF, and export TTF and WOFF2 fonts offline on Windows.">
+  <link rel="canonical" href="https://finarfin12.github.io/aksera/">
+  <link rel="icon" href="./img/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="./img/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./img/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://finarfin12.github.io/aksera/">
+  <meta property="og:title" content="Aksera: Offline Windows Font Editor">
+  <meta property="og:description" content="Draw cubic contours, check geometry, import SVG or TTF/OTF, and export TTF and WOFF2 fonts offline on Windows.">
+  <meta property="og:image" content="https://finarfin12.github.io/aksera/img/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Aksera: Offline Windows Font Editor">
+  <meta name="twitter:description" content="Draw cubic contours, check geometry, import SVG or TTF/OTF, and export TTF and WOFF2 fonts offline on Windows.">
+  <meta name="twitter:image" content="https://finarfin12.github.io/aksera/img/og.png">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Aksera",
+    "operatingSystem": "Windows",
+    "applicationCategory": "DesignApplication",
+    "softwareVersion": "0.6.4",
+    "url": "https://finarfin12.github.io/aksera/",
+    "downloadUrl": "https://github.com/Finarfin12/aksera/releases/download/v0.6.4/Aksera_0.6.4_x64-setup.exe",
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <link rel="stylesheet" href="./styles.css?v=1.0">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <nav class="site-nav" aria-label="Primary">
+    <div class="nav-inner">
+      <a class="nav-brand" href="#top" aria-label="Aksera home">
+        <img src="./img/logo-nav.png" alt="Aksera" width="102" height="30">
+      </a>
+      <ul class="nav-links">
+        <li><a href="#features" data-i18n="nav_features">Features</a></li>
+        <li><a href="#anatomy" data-i18n="nav_anatomy">Anatomy</a></li>
+        <li><a href="#workflow" data-i18n="nav_flow">Workflow</a></li>
+        <li><a href="#principles" data-i18n="nav_principles">Principles</a></li>
+        <li><a href="#download" data-i18n="nav_download">Download</a></li>
+        <li><a href="#faq" data-i18n="nav_faq">FAQ</a></li>
+      </ul>
+      <div class="nav-actions">
+        <button id="lang-btn" class="icon-btn" type="button" data-i18n="lang_label" aria-label="Switch language to Indonesian">ID</button>
+        <a class="icon-btn" href="https://github.com/Finarfin12/aksera" target="_blank" rel="noopener" aria-label="GitHub repository">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.76 2.69 1.25 3.35.95.1-.74.4-1.25.72-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.39-5.26 5.67.41.36.78 1.06.78 2.14v3.18c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+          </svg>
+        </a>
+        <a class="btn btn-primary btn-sm" href="#download" data-i18n="nav_cta">Download</a>
+      </div>
+    </div>
+  </nav>
+
+  <aside class="em-ruler" aria-hidden="true">
+    <span class="mono-label">EM</span>
+    <div class="em-track">
+      <div class="em-ticks">
+        <span>1000</span><span>800</span><span>600</span><span>400</span><span>200</span><span>0</span>
+      </div>
+      <div id="em-marker" class="em-marker"></div>
+    </div>
+    <span id="em-section" class="em-section">HERO</span>
+  </aside>
+
+  <main id="main" class="frame">
+    <section id="top" class="band hero" data-section="HERO">
+      <div class="hero-metrics" aria-hidden="true">
+        <div class="metric-line m-asc"><span>ASCENDER 800</span></div>
+        <div class="metric-line m-cap"><span>CAP HEIGHT 700</span></div>
+        <div class="metric-line m-xh"><span>X-HEIGHT 500</span></div>
+        <div class="metric-line m-base"><span>BASELINE 0</span></div>
+        <div class="metric-line m-desc"><span>DESCENDER -200</span></div>
+      </div>
+
+      <div class="hero-grid">
+        <div>
+          <div class="hero-kicker">
+            <span class="mono-label" data-i18n="hero_kicker">FONT PROJECT EDITOR</span>
+            <span id="hero-badge" class="badge-ver">v0.6.4</span>
+          </div>
+          <h1>
+            <span data-i18n="hero_title_1">Draw letters with</span>
+            <span class="outline-word" data-i18n="hero_title_outline">precision.</span>
+            <span data-i18n="hero_title_2">Offline on Windows.</span>
+          </h1>
+          <p class="hero-sub" data-i18n="hero_sub">Build UFO 3 font projects from scratch or existing fonts. Draw cubic Bezier outlines, run C1 to C9 geometry checks, and export TTF and WOFF2 without subscriptions.</p>
+          <div class="hero-ctas">
+            <a id="hero-dl-btn" class="btn btn-primary" href="https://github.com/Finarfin12/aksera/releases/download/v0.6.4/Aksera_0.6.4_x64-setup.exe" data-i18n="hero_btn_dl">Download for Windows</a>
+            <a class="btn btn-outline" href="https://github.com/Finarfin12/aksera" target="_blank" rel="noopener" data-i18n="hero_btn_gh">View on GitHub</a>
+          </div>
+          <div class="hero-meta" data-i18n="hero_meta">WINDOWS 10/11 · 64-BIT · NO SUBSCRIPTION · 135 AUTOMATED TESTS</div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="glyph-tiles" aria-hidden="true">
+            <div class="g-tile gt-1"><span class="ch">g</span><span class="uc">U+0067</span></div>
+            <div class="g-tile gt-2"><span class="ch">&amp;</span><span class="uc">U+0026</span></div>
+            <div class="g-tile gt-3"><span class="ch">ß</span><span class="uc">U+00DF</span></div>
+            <div class="g-tile gt-4"><span class="ch">Ŋ</span><span class="uc">U+014A</span></div>
+            <div class="g-tile gt-5"><span class="ch">Ж</span><span class="uc">U+0416</span></div>
+            <div class="g-tile gt-6"><span class="ch">7</span><span class="uc">U+0037</span></div>
+          </div>
+
+          <svg class="hero-glyph-svg" viewBox="0 0 320 320" role="img" aria-label="Aksera lowercase a glyph with cubic Bezier nodes and handles">
+            <path class="glyph-fill" fill-rule="evenodd" d="M 92 108 C 110 80 144 72 174 72 C 218 72 242 98 242 142 L 242 246 L 204 246 L 204 224 C 190 240 168 250 142 250 C 102 250 76 226 76 192 C 76 156 106 138 156 136 L 204 134 L 204 128 C 204 108 188 98 164 98 C 142 98 124 106 116 120 Z M 204 164 L 160 166 C 128 168 114 176 114 192 C 114 210 128 220 150 220 C 180 220 204 202 204 174 Z"/>
+            <path class="glyph-stroke" d="M 92 108 C 110 80 144 72 174 72 C 218 72 242 98 242 142 L 242 246 L 204 246 L 204 224 C 190 240 168 250 142 250 C 102 250 76 226 76 192 C 76 156 106 138 156 136 L 204 134 L 204 128 C 204 108 188 98 164 98 C 142 98 124 106 116 120 Z"/>
+            <path class="glyph-stroke" d="M 204 164 L 160 166 C 128 168 114 176 114 192 C 114 210 128 220 150 220 C 180 220 204 202 204 174 Z"/>
+
+            <line class="glyph-handle-line" x1="174" y1="72" x2="144" y2="72"/>
+            <line class="glyph-handle-line" x1="174" y1="72" x2="218" y2="72"/>
+            <line class="glyph-handle-line" x1="242" y1="142" x2="242" y2="98"/>
+            <line class="glyph-handle-line" x1="76" y1="192" x2="76" y2="156"/>
+            <line class="glyph-handle-line" x1="76" y1="192" x2="76" y2="226"/>
+            <line class="glyph-handle-line" x1="142" y1="250" x2="102" y2="250"/>
+
+            <circle class="glyph-offcurve" cx="144" cy="72" r="5"/>
+            <circle class="glyph-offcurve" cx="218" cy="72" r="5"/>
+            <circle class="glyph-offcurve" cx="242" cy="98" r="5"/>
+            <circle class="glyph-offcurve" cx="76" cy="156" r="5"/>
+            <circle class="glyph-offcurve" cx="76" cy="226" r="5"/>
+            <circle class="glyph-offcurve" cx="102" cy="250" r="5"/>
+
+            <rect class="glyph-oncurve" x="169" y="67" width="10" height="10"/>
+            <rect class="glyph-oncurve" x="237" y="137" width="10" height="10"/>
+            <rect class="glyph-oncurve" x="237" y="241" width="10" height="10"/>
+            <rect class="glyph-oncurve" x="199" y="241" width="10" height="10"/>
+            <rect class="glyph-oncurve" x="137" y="245" width="10" height="10"/>
+            <rect class="glyph-oncurve" x="71" y="187" width="10" height="10"/>
+            <rect class="glyph-oncurve" x="87" y="103" width="10" height="10"/>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="band" data-section="01 / FEATURES">
+      <div class="band-head">
+        <span class="mono-label" data-i18n="s1_tag">01 / FEATURES</span>
+        <span class="mono-label" data-i18n="s1_sub">BUILT FOR REAL WORK</span>
+      </div>
+      <h2 class="band-title" data-i18n="s1_title">Everything a font project needs, nothing it does not.</h2>
+      <div class="cards-3">
+        <article class="card"><h3 data-i18n="f1_title">Cubic outline editor</h3><p data-i18n="f1_desc">Pen, rectangle, ellipse, pencil, stem brush, knife, and ruler tools with live snapping and per-glyph undo.</p></article>
+        <article class="card"><h3 data-i18n="f2_title">Geometry check C1 to C9</h3><p data-i18n="f2_desc">Spot open contours, wrong winding, kinks, and overlaps with one-click fixes and plain explanations.</p></article>
+        <article class="card"><h3 data-i18n="f3_title">Spacing &amp; kerning</h3><p data-i18n="f3_desc">Dedicated Spacing workspace with sidebearing drag, kerning groups, live text strip, and auto-space.</p></article>
+        <article class="card"><h3 data-i18n="f4_title">SVG, photo, &amp; font import</h3><p data-i18n="f4_desc">Trace letter photos, scan 6x7 handwriting sheets, import SVG paths, or open TTF, OTF, and TTC files.</p></article>
+        <article class="card"><h3 data-i18n="f5_title">Easy &amp; Pro modes</h3><p data-i18n="f5_desc">Easy mode keeps the dock focused for beginners. Pro reveals snapping, components, batch rename, and OS/2 tables.</p></article>
+        <article class="card"><h3 data-i18n="f6_title">Export &amp; test locally</h3><p data-i18n="f6_desc">Compile TTF and WOFF2 with fontc, test directly in Windows Fonts, or preview in a local browser specimen.</p></article>
+      </div>
+    </section>
+
+    <section id="anatomy" class="band" data-section="02 / ANATOMY">
+      <div class="band-head">
+        <span class="mono-label" data-i18n="s2_tag">02 / ANATOMY</span>
+        <span class="mono-label" data-i18n="s2_sub">INTERACTIVE GLYPH GUIDE</span>
+      </div>
+      <h2 class="band-title" data-i18n="s2_title">Every curve and metric line, named on canvas.</h2>
+
+      <div class="anatomy-grid">
+        <div class="anatomy-canvas">
+          <svg id="anatomy-svg" class="anatomy-svg" viewBox="0 0 560 360" role="img" aria-label="Interactive Hg glyph anatomy diagram">
+            <g class="ana-part" data-part="sidebearing">
+              <rect x="24" y="40" width="44" height="270" fill="rgba(43,107,255,0.14)"/>
+              <rect x="492" y="40" width="44" height="270" fill="rgba(43,107,255,0.14)"/>
+              <line x1="24" y1="40" x2="24" y2="310" stroke="#2B6BFF" stroke-width="1.5" stroke-dasharray="4 4"/>
+              <line x1="536" y1="40" x2="536" y2="310" stroke="#2B6BFF" stroke-width="1.5" stroke-dasharray="4 4"/>
+            </g>
+            <g class="ana-part" data-part="ascender">
+              <line x1="24" y1="54" x2="536" y2="54" stroke="#2FD39A" stroke-width="1.5" stroke-dasharray="6 4"/>
+              <text x="30" y="47" fill="#2FD39A" font-family="JetBrains Mono, monospace" font-size="10">ASCENDER</text>
+            </g>
+            <g class="ana-part" data-part="cap">
+              <line x1="24" y1="76" x2="536" y2="76" stroke="#9AA1AE" stroke-width="1.5" stroke-dasharray="6 4"/>
+              <text x="30" y="70" fill="#9AA1AE" font-family="JetBrains Mono, monospace" font-size="10">CAP HEIGHT</text>
+            </g>
+            <g class="ana-part" data-part="xheight">
+              <line x1="24" y1="136" x2="536" y2="136" stroke="#9AA1AE" stroke-width="1.5" stroke-dasharray="6 4"/>
+              <text x="30" y="130" fill="#9AA1AE" font-family="JetBrains Mono, monospace" font-size="10">X-HEIGHT</text>
+            </g>
+            <g class="ana-part" data-part="baseline">
+              <line x1="24" y1="246" x2="536" y2="246" stroke="#2B6BFF" stroke-width="2"/>
+              <text x="30" y="239" fill="#9fc0ff" font-family="JetBrains Mono, monospace" font-size="10">BASELINE</text>
+            </g>
+            <g class="ana-part" data-part="descender">
+              <line x1="24" y1="306" x2="536" y2="306" stroke="#2FD39A" stroke-width="1.5" stroke-dasharray="6 4"/>
+              <text x="30" y="322" fill="#2FD39A" font-family="JetBrains Mono, monospace" font-size="10">DESCENDER</text>
+            </g>
+            <path d="M 76 76 L 106 76 L 106 146 L 198 146 L 198 76 L 228 76 L 228 246 L 198 246 L 198 172 L 106 172 L 106 246 L 76 246 Z" fill="rgba(236,238,242,0.08)" stroke="#ECEEF2" stroke-width="2"/>
+            <path d="M 398 136 C 430 136 450 156 450 190 L 450 256 C 450 292 426 312 384 312 C 350 312 326 298 320 278 L 348 270 C 354 282 368 288 386 288 C 408 288 422 276 422 254 L 422 232 C 410 244 394 250 374 250 C 336 250 312 226 312 190 C 312 154 338 130 376 130 C 394 130 410 136 422 148 L 422 136 Z M 382 224 C 408 224 422 210 422 190 C 422 170 408 156 382 156 C 356 156 342 170 342 190 C 342 210 356 224 382 224 Z" fill="rgba(236,238,242,0.08)" stroke="#ECEEF2" stroke-width="2" fill-rule="evenodd"/>
+            <g class="ana-part" data-part="overshoot">
+              <ellipse cx="378" cy="133" rx="34" ry="8" fill="rgba(47,211,154,0.28)" stroke="#2FD39A" stroke-width="1.5"/>
+              <ellipse cx="384" cy="309" rx="32" ry="8" fill="rgba(47,211,154,0.28)" stroke="#2FD39A" stroke-width="1.5"/>
+            </g>
+            <g class="ana-part" data-part="oncurve">
+              <rect x="71" y="71" width="10" height="10" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/>
+              <rect x="223" y="241" width="10" height="10" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/>
+              <rect x="307" y="185" width="10" height="10" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/>
+              <rect x="371" y="125" width="10" height="10" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/>
+              <rect x="379" y="307" width="10" height="10" fill="#2B6BFF" stroke="#fff" stroke-width="1.5"/>
+            </g>
+            <g class="ana-part" data-part="handle">
+              <line x1="312" y1="190" x2="312" y2="154" stroke="#2FD39A" stroke-width="1.5"/>
+              <line x1="376" y1="130" x2="338" y2="130" stroke="#2FD39A" stroke-width="1.5"/>
+              <line x1="384" y1="312" x2="426" y2="312" stroke="#2FD39A" stroke-width="1.5"/>
+              <circle cx="312" cy="154" r="5" fill="#0F1013" stroke="#2FD39A" stroke-width="2"/>
+              <circle cx="338" cy="130" r="5" fill="#0F1013" stroke="#2FD39A" stroke-width="2"/>
+              <circle cx="426" cy="312" r="5" fill="#0F1013" stroke="#2FD39A" stroke-width="2"/>
+            </g>
+          </svg>
+          <p class="anatomy-note" data-i18n="s2_note">Aksera shows all of these directly on the canvas, with Easy mode for beginners.</p>
+        </div>
+
+        <div class="anatomy-terms" role="group" aria-label="Glyph anatomy terms">
+          <button type="button" class="ana-btn" data-part="baseline" aria-pressed="false"><strong data-i18n="ana_baseline">Baseline</strong><span data-i18n="ana_baseline_desc">The main horizontal line where most Latin letters sit (y = 0).</span></button>
+          <button type="button" class="ana-btn" data-part="xheight" aria-pressed="false"><strong data-i18n="ana_xheight">x-height</strong><span data-i18n="ana_xheight_desc">Height of flat lowercase letters such as x, n, and z.</span></button>
+          <button type="button" class="ana-btn" data-part="cap" aria-pressed="false"><strong data-i18n="ana_cap">Cap height</strong><span data-i18n="ana_cap_desc">Top line for flat uppercase letters like H and E.</span></button>
+          <button type="button" class="ana-btn" data-part="ascender" aria-pressed="false"><strong data-i18n="ana_ascender">Ascender</strong><span data-i18n="ana_ascender_desc">Upper reach for lowercase stems such as h, b, and d.</span></button>
+          <button type="button" class="ana-btn" data-part="descender" aria-pressed="false"><strong data-i18n="ana_descender">Descender</strong><span data-i18n="ana_descender_desc">Lower reach below baseline for g, p, and y.</span></button>
+          <button type="button" class="ana-btn" data-part="overshoot" aria-pressed="false"><strong data-i18n="ana_overshoot">Overshoot</strong><span data-i18n="ana_overshoot_desc">Slight curve extension past flat lines so round letters look optically equal.</span></button>
+          <button type="button" class="ana-btn" data-part="sidebearing" aria-pressed="false"><strong data-i18n="ana_sidebearing">Sidebearing</strong><span data-i18n="ana_sidebearing_desc">Left and right breathing room built into each glyph advance width.</span></button>
+          <button type="button" class="ana-btn" data-part="oncurve" aria-pressed="false"><strong data-i18n="ana_oncurve">On-curve point</strong><span data-i18n="ana_oncurve_desc">Blue square anchor sitting directly on the outline path.</span></button>
+          <button type="button" class="ana-btn" data-part="handle" aria-pressed="false"><strong data-i18n="ana_handle">Bezier handle</strong><span data-i18n="ana_handle_desc">Green off-curve control point shaping the curve between two anchors.</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflow" class="band" data-section="03 / WORKFLOW">
+      <div class="band-head">
+        <span class="mono-label" data-i18n="s3_tag">03 / WORKFLOW</span>
+        <span class="mono-label" data-i18n="s3_sub">FOUR STAGES</span>
+      </div>
+      <h2 class="band-title" data-i18n="s3_title">From sketch or vector to installable font.</h2>
+      <div class="flow-grid">
+        <article class="flow-card">
+          <span class="card-num" data-i18n="w1_num">01</span>
+          <h3 data-i18n="w1_title">Draw &amp; clean up</h3>
+          <p data-i18n="w1_desc">Sketch with cubic Bezier tools or scan a 6x7 handwriting sheet, then balance handles and simplify.</p>
+          <img src="./img/flow-draw.webp" alt="Aksera handwriting sheet import preview" width="1280" height="800" loading="lazy">
+        </article>
+        <article class="flow-card">
+          <span class="card-num" data-i18n="w2_num">02</span>
+          <h3 data-i18n="w2_title">Check &amp; explain</h3>
+          <p data-i18n="w2_desc">Run live C1 to C9 geometry checks with plain explanations and single-undo auto-fixes.</p>
+          <img src="./img/flow-check.webp" alt="Aksera geometry check C1-C9 explain panel" width="1280" height="800" loading="lazy">
+        </article>
+        <article class="flow-card">
+          <span class="card-num" data-i18n="w3_num">03</span>
+          <h3 data-i18n="w3_title">Import SVG, photo, or font</h3>
+          <p data-i18n="w3_desc">Bring in clean SVG vectors, letter photos, or existing TTF and OTF fonts into a UFO 3 project.</p>
+          <img src="./img/flow-import.webp" alt="Aksera SVG import dialog" width="1280" height="800" loading="lazy">
+        </article>
+        <article class="flow-card">
+          <span class="card-num" data-i18n="w4_num">04</span>
+          <h3 data-i18n="w4_title">Export TTF &amp; WOFF2</h3>
+          <p data-i18n="w4_desc">Compile with fontc, test temporarily in Windows Fonts, and inspect in a local browser specimen.</p>
+          <img src="./img/flow-export.webp" alt="Aksera open TTF or OTF font summary dialog" width="1280" height="800" loading="lazy">
+        </article>
+      </div>
+    </section>
+
+    <section id="principles" class="band" data-section="04 / PRINCIPLES">
+      <div class="band-head">
+        <span class="mono-label" data-i18n="s4_tag">04 / PRINCIPLES</span>
+        <span class="mono-label" data-i18n="s4_sub">DESIGN CHOICES</span>
+      </div>
+      <h2 class="band-title" data-i18n="s4_title">Six rules Aksera refuses to break.</h2>
+      <div class="cards-3">
+        <article class="card"><span class="card-num" data-i18n="p1_num">01</span><h3 data-i18n="p1_title">100% offline</h3><p data-i18n="p1_desc">Your UFO projects stay on your computer. No cloud lock-in, no telemetry, no account required.</p></article>
+        <article class="card"><span class="card-num" data-i18n="p2_num">02</span><h3 data-i18n="p2_title">Native Rust</h3><p data-i18n="p2_desc">Built with Rust and egui, not Electron. Fast startup, low memory, single executable.</p></article>
+        <article class="card"><span class="card-num" data-i18n="p3_num">03</span><h3 data-i18n="p3_title">English &amp; Indonesian</h3><p data-i18n="p3_desc">Switch interface language anytime in View > Language without restarting.</p></article>
+        <article class="card"><span class="card-num" data-i18n="p4_num">04</span><h3 data-i18n="p4_title">Easy &amp; Pro modes</h3><p data-i18n="p4_desc">Start with clean essentials in Easy mode, or unlock advanced font tables in Pro.</p></article>
+        <article class="card"><span class="card-num" data-i18n="p5_num">05</span><h3 data-i18n="p5_title">AI stays optional</h3><p data-i18n="p5_desc">Off by default. Connect your own API key, local CLI, or external MCP tools only when needed.</p></article>
+        <article class="card"><span class="card-num" data-i18n="p6_num">06</span><h3 data-i18n="p6_title">MIT open source</h3><p data-i18n="p6_desc">Inspect the source, verify SHA-256 checksums, and keep full ownership of every font you make.</p></article>
+      </div>
+    </section>
+
+    <section id="download" class="band" data-section="05 / DOWNLOAD">
+      <div class="band-head">
+        <span class="mono-label" data-i18n="s5_tag">05 / DOWNLOAD</span>
+        <span class="mono-label" data-i18n="s5_sub">WINDOWS 10/11 X64</span>
+      </div>
+      <h2 class="band-title" data-i18n="s5_title">Get Aksera for Windows.</h2>
+      <div class="dl-grid">
+        <article class="dl-card featured">
+          <div>
+            <span class="dl-tag" data-i18n="dl_setup_badge">RECOMMENDED</span>
+            <h3 data-i18n="dl_setup_title">Windows Installer</h3>
+            <p data-i18n="dl_setup_desc">Per-account setup.exe installing to LocalAppData without administrator rights. Includes Start Menu shortcut and clean uninstaller.</p>
+          </div>
+          <div>
+            <a id="dl-setup" class="btn btn-primary" href="https://github.com/Finarfin12/aksera/releases/download/v0.6.4/Aksera_0.6.4_x64-setup.exe" data-i18n="dl_setup_btn">Download setup.exe</a>
+          </div>
+        </article>
+        <article class="dl-card">
+          <div>
+            <span class="dl-tag" data-i18n="dl_zip_badge">PORTABLE</span>
+            <h3 data-i18n="dl_zip_title">Portable ZIP</h3>
+            <p data-i18n="dl_zip_desc">Extract anywhere and run aksera.exe directly. Includes aksera-mcp.exe and third-party licenses.</p>
+          </div>
+          <div>
+            <a id="dl-zip" class="btn btn-outline" href="https://github.com/Finarfin12/aksera/releases/download/v0.6.4/Aksera_0.6.4_x64-portable.zip" data-i18n="dl_zip_btn">Download portable.zip</a>
+          </div>
+        </article>
+      </div>
+      <div class="dl-meta">
+        <span id="dl-release-meta">v0.6.4 · 14.3 MB setup · 20.2 MB zip</span>
+        <a id="dl-sums" href="https://github.com/Finarfin12/aksera/releases/download/v0.6.4/SHA256SUMS.txt" target="_blank" rel="noopener" data-i18n="dl_sums_link">View SHA256SUMS.txt</a>
+        <a href="https://github.com/Finarfin12/aksera/releases" target="_blank" rel="noopener" data-i18n="dl_all_releases">All GitHub releases</a>
+      </div>
+      <p class="dl-note" data-i18n="dl_smartscreen">Unsigned binary note: Windows SmartScreen may ask for confirmation on first launch. Verify SHA-256 first, then choose More info and Run anyway.</p>
+    </section>
+
+    <section id="faq" class="band" data-section="06 / FAQ">
+      <div class="band-head">
+        <span class="mono-label" data-i18n="s6_tag">06 / FAQ</span>
+        <span class="mono-label" data-i18n="s6_sub">COMMON QUESTIONS</span>
+      </div>
+      <h2 class="band-title" data-i18n="s6_title">Answers before you download.</h2>
+      <div class="faq-list">
+        <details class="faq-item"><summary data-i18n="q1_q">Is Aksera free?</summary><p data-i18n="q1_a">Yes. Aksera is free and open source under the MIT License, with no subscriptions or feature paywalls.</p></details>
+        <details class="faq-item"><summary data-i18n="q2_q">Does it run on macOS or Linux?</summary><p data-i18n="q2_a">Not yet. Aksera currently targets Windows 10 and 11 (64-bit).</p></details>
+        <details class="faq-item"><summary data-i18n="q3_q">Does Aksera need an internet connection?</summary><p data-i18n="q3_a">No. Drawing, checking, importing, and exporting TTF/WOFF2 all work completely offline. Internet is only used if you enable an online AI provider.</p></details>
+        <details class="faq-item"><summary data-i18n="q4_q">Can I sell fonts I make with Aksera?</summary><p data-i18n="q4_a">Yes. Fonts you create belong to you. Aksera's MIT license does not restrict how you license or sell your own fonts.</p></details>
+        <details class="faq-item"><summary data-i18n="q5_q">Does it export OTF?</summary><p data-i18n="q5_a">Not yet. Aksera currently exports TTF and WOFF2, and can open existing TTF, OTF, and TTC files.</p></details>
+        <details class="faq-item"><summary data-i18n="q6_q">Is the installer safe if Windows SmartScreen warns?</summary><p data-i18n="q6_a">Aksera is not code-signed yet, so SmartScreen may warn on first run. Always compare the file's SHA-256 hash against SHA256SUMS.txt on GitHub Releases.</p></details>
+      </div>
+    </section>
+
+    <section class="band closing-cta" data-section="START">
+      <h2 data-i18n="cta_title">Make your first letter.</h2>
+      <p data-i18n="cta_sub">Download Aksera for Windows 10/11 and start drawing offline.</p>
+      <a id="cta-dl-btn" class="btn btn-primary" href="#download" data-i18n="cta_btn">Download for Windows</a>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-links">
+      <a href="https://finarfin12.github.io/trasea/" data-i18n="ft_trasea">Trasea</a>
+      <a href="https://github.com/Finarfin12/aksera" target="_blank" rel="noopener" data-i18n="ft_github">GitHub</a>
+      <a href="https://github.com/Finarfin12/aksera/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="ft_changelog">Changelog</a>
+      <a href="https://github.com/Finarfin12/aksera/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft_license">MIT License</a>
+    </div>
+    <span data-i18n="ft_copy">© 2026 Finarfin12</span>
+  </footer>
+
+  <script src="./i18n.js?v=1.0"></script>
+  <script src="./app.js?v=1.0"></script>
+</body>
+</html>

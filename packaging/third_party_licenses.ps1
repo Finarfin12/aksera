@@ -150,6 +150,17 @@ foreach ($pkg in $thirdParty) {
             }
         }
     }
+    if ($pkg.license -match 'Ubuntu-font-1\.0') {
+        $ubuntuLic = Join-Path $PSScriptRoot "Ubuntu-font-1.0.txt"
+        if (Test-Path $ubuntuLic) {
+            [void]$sb.AppendLine("")
+            [void]$sb.AppendLine("--- Ubuntu-font-1.0.txt ---")
+            $txt = Get-Content -Path $ubuntuLic -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+            if ($txt) {
+                [void]$sb.AppendLine($txt.TrimEnd())
+            }
+        }
+    }
     [void]$sb.AppendLine("")
 }
 

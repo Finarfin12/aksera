@@ -2,6 +2,7 @@
 
 - **Windows Installer & Portable Release Packaging (`packaging/`):** added `packaging/build-release.ps1` to test, build `--release --locked --offline`, verify third-party licenses, package the 8-file `Aksera_0.6.4_x64-portable.zip`, compile the per-account Inno Setup installer `Aksera_0.6.4_x64-setup.exe` (`packaging/aksera.iss` with English and `packaging/Indonesian.isl`), and emit `SHA256SUMS.txt` into `target/dist/`.
 - **Third-Party License Checker (`packaging/third_party_licenses.ps1`):** inspects `cargo metadata --offline --locked --filter-platform x86_64-pc-windows-gnu`, enforces the allowed SPDX license list (including `OR`/`AND` rules), fails on any unknown license, and generates `LICENSES-THIRD-PARTY.txt` with full license texts from local Cargo sources.
+- **Ubuntu Font Licence 1.0 (`packaging/Ubuntu-font-1.0.txt`):** bundled the full Ubuntu Font Licence Version 1.0 text so release packages include complete license texts for `epaint_default_fonts` (`Ubuntu-font-1.0`).
 - **Uninstall Cleanup & Instance Marker (`crates/app/src/main.rs`, `crates/app/src/export_ui.rs`, `crates/agent/src/keyring_store.rs`):** added `AkseraSingleInstance` Windows mutex marker at GUI startup for `CloseApplications=yes`, `--version` / `-V` output, and windowless `--uninstall-cleanup` (with optional `--purge-user-data` to remove `%APPDATA%\Aksera` and `Aksera/ai/*` entries in Windows Credential Manager without touching user font projects).
 # 0.6.3, 2026-12-17
 

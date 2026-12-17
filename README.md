@@ -1,12 +1,33 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.6.3
+# Aksera 0.6.4
 
 Offline Windows font project editor, built with Rust and egui. Switch between English and Indonesian in View > Language without restarting. On first launch the interface follows the Windows display language, using English for languages other than Indonesian.
 
 ## Download
 
-Get the portable ZIP for Windows 10/11 (x64) from [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest). Extract it anywhere and run `aksera.exe`; `aksera-mcp.exe` is only needed to connect Claude Desktop or Codex. No installation or administrator rights are required. Each release lists SHA-256 checksums. A per-account `setup.exe` installer is planned for 0.6.4. The executables are not code-signed yet, so Windows SmartScreen may ask for confirmation on first launch.
+Get the Windows 10/11 (x64) release from [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest):
+
+- **Installer (`Aksera_0.6.4_x64-setup.exe`):** installs per account to `%LOCALAPPDATA%\Programs\Aksera` without administrator rights, adds a Start Menu shortcut (optional desktop shortcut), and offers English or Indonesian.
+- **Portable ZIP (`Aksera_0.6.4_x64-portable.zip`):** extract anywhere and run `aksera.exe` (`aksera-mcp.exe` is only needed to connect Claude Desktop or Codex). No installation or administrator rights are required.
+
+### Verify SHA-256
+
+Every release includes `SHA256SUMS.txt`. Check the downloaded file in PowerShell before running it:
+
+```powershell
+Get-FileHash .\Aksera_0.6.4_x64-setup.exe -Algorithm SHA256
+```
+
+Compare the printed hash with the matching line in `SHA256SUMS.txt`.
+
+### Windows SmartScreen
+
+The executables are not code-signed yet, so Windows SmartScreen may show a warning on first launch. Choose **More info** and then **Run anyway** after verifying the SHA-256 checksum.
+
+### Uninstall
+
+Open **Windows Settings > Apps > Installed apps**, select **Aksera**, and choose **Uninstall**. The uninstaller removes any leftover temporary test fonts (`aksera.exe --uninstall-cleanup`) and asks whether to also delete Aksera settings, history, and saved API keys (`%APPDATA%\Aksera` and Windows Credential Manager entries). User font project folders are never touched.
 
 ## Workflow
 

@@ -1348,5 +1348,44 @@ fn t24_to_t27_and_open_font_app_integration() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn t197_t198_uninstall_cleanup_and_purge() {
+    let base = std::env::temp_dir().join(format!("ZZTest-uninstall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let appdata = base.join("AppData").join("Aksera");
+    let fonts_dir = base.join("Fonts");
+    let ext_project = base.join("UserProject.ufo");
+    std::fs::create_dir_all(&appdata).unwrap();
+    std::fs::create_dir_all(&fonts_dir).unwrap();
+    std::fs::create_dir_all(&ext_project).unwrap();
+    std::fs::write(appdata.join("settings.json"), "{}").unwrap();
+    std::fs::write(ext_project.join("metainfo.plist"), "keep").unwrap();
 
+    let state_path = appdata.join("test-fonts.json");
+    let rec = export_ui::install_test_font_to(
+        b"dummy-ttf",
+        &fonts_dir,
+        &state_path,
+        "ZZTest Uninstall",
+        "Regular",
+        false,
+    )
+    .unwrap();
+    assert!(std::path::Path::new(&rec.font_path).exists());
 
+    // Without purge: test font + state removed, settings & external project kept
+    export_ui::uninstall_cleanup_in(std::slice::from_ref(&appdata), false, false);
+    assert!(!std::path::Path::new(&rec.font_path).exists());
+    assert!(!state_path.exists());
+    assert!(appdata.join("settings.json").exists());
+    assert!(ext_project.join("metainfo.plist").exists());
+
+    // With purge: appdata removed, external project kept
+    export_ui::uninstall_cleanup_in(std::slice::from_ref(&appdata), true, false);
+    assert!(!appdata.exists());
+    assert!(ext_project.join("metainfo.plist").exists());
+
+    // Empty cleanup does not panic
+    export_ui::uninstall_cleanup_in(std::slice::from_ref(&appdata), false, false);
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -1,12 +1,33 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.6.3
+# Aksera 0.6.4
 
 Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui. Bahasa Indonesia dan Inggris bisa diganti lewat Tampilan > Bahasa tanpa restart. Saat pertama dibuka, bahasa mengikuti Windows; bahasa selain Indonesia memakai Inggris.
 
 ## Unduh
 
-Ambil ZIP portabel untuk Windows 10/11 (x64) di [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest). Ekstrak di mana saja lalu jalankan `aksera.exe`; `aksera-mcp.exe` hanya dibutuhkan untuk menyambung Claude Desktop atau Codex. Tidak perlu dipasang dan tidak perlu hak administrator. Setiap rilis mencantumkan checksum SHA-256. Pemasang `setup.exe` per akun direncanakan di 0.6.4. Berkas aplikasi belum ditandatangani, jadi Windows SmartScreen bisa meminta konfirmasi saat pertama dibuka.
+Ambil rilis Windows 10/11 (x64) di [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest):
+
+- **Pemasang (`Aksera_0.6.4_x64-setup.exe`):** pasang per akun ke `%LOCALAPPDATA%\Programs\Aksera` tanpa hak administrator, menambah pintasan Start Menu (dan pintasan desktop bila dicentang), serta mendukung Bahasa Indonesia dan Inggris.
+- **ZIP portabel (`Aksera_0.6.4_x64-portable.zip`):** ekstrak di mana saja lalu jalankan `aksera.exe` (`aksera-mcp.exe` hanya dibutuhkan untuk menyambung Claude Desktop atau Codex). Tidak perlu dipasang dan tidak perlu hak administrator.
+
+### Cek SHA-256
+
+Setiap rilis menyertakan `SHA256SUMS.txt`. Periksa hash berkas yang diunduh lewat PowerShell sebelum dijalankan:
+
+```powershell
+Get-FileHash .\Aksera_0.6.4_x64-setup.exe -Algorithm SHA256
+```
+
+Cocokkan hasilnya dengan baris yang sesuai di `SHA256SUMS.txt`.
+
+### Peringatan Windows SmartScreen
+
+Berkas aplikasi belum ditandatangani, sehingga Windows SmartScreen dapat menampilkan peringatan saat pertama dibuka. Setelah memastikan SHA-256 cocok, pilih **More info** lalu **Run anyway**.
+
+### Mencopot pemasangan
+
+Buka **Pengaturan Windows > Aplikasi > Aplikasi terpasang**, pilih **Aksera**, lalu klik **Copot pemasangan**. Pencopot akan membersihkan sisa font uji sementara (`aksera.exe --uninstall-cleanup`) dan menanyakan apakah pengaturan, riwayat, serta kunci API di `%APPDATA%\Aksera` dan Windows Credential Manager juga ingin dihapus (pilihan awal Tidak). Folder proyek font tetap aman.
 
 ## Alur kerja
 

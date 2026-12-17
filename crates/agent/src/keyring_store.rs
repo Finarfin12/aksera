@@ -40,6 +40,75 @@ pub fn delete_api_key(provider_id: &str) -> Result<(), String> {
     }
 }
 
+pub fn delete_all_aksera_keys(extra_provider_ids: &[String]) {
+    for id in extra_provider_ids {
+        let _ = delete_api_key(id);
+    }
+    #[cfg(windows)]
+    {
+        win_cred_cleanup::delete_prefixed("Aksera/ai/");
+    }
+}
+
+#[cfg(windows)]
+mod win_cred_cleanup {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    #[repr(C)]
+    struct CredentialW {
+        flags: u32,
+        cred_type: u32,
+        target_name: *mut u16,
+        comment: *mut u16,
+        last_written: u64,
+        credential_blob_size: u32,
+        credential_blob: *mut u8,
+        persist: u32,
+        attribute_count: u32,
+        attributes: *mut std::ffi::c_void,
+        target_alias: *mut u16,
+        user_name: *mut u16,
+    }
+
+    const CRED_TYPE_GENERIC: u32 = 1;
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn CredEnumerateW(
+            filter: *const u16,
+            flags: u32,
+            count: *mut u32,
+            credentials: *mut *mut *mut CredentialW,
+        ) -> i32;
+        fn CredDeleteW(target_name: *const u16, cred_type: u32, flags: u32) -> i32;
+        fn CredFree(buffer: *mut std::ffi::c_void);
+    }
+
+    pub fn delete_prefixed(prefix: &str) {
+        let filter: Vec<u16> = OsStr::new(&format!("{prefix}*"))
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let mut count: u32 = 0;
+        let mut creds: *mut *mut CredentialW = ptr::null_mut();
+        let ok = unsafe { CredEnumerateW(filter.as_ptr(), 0, &mut count, &mut creds) };
+        if ok == 0 || creds.is_null() {
+            return;
+        }
+        unsafe {
+            let slice = std::slice::from_raw_parts(creds, count as usize);
+            for &cred in slice {
+                if !cred.is_null() && !(*cred).target_name.is_null() {
+                    let _ = CredDeleteW((*cred).target_name, CRED_TYPE_GENERIC, 0);
+                }
+            }
+            CredFree(creds as *mut std::ffi::c_void);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -559,7 +559,50 @@ impl eframe::App for EditorApp {
         self.export_cleanup_on_exit();
     }
 }
+#[cfg(windows)]
+mod win_instance {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(attrs: *const std::ffi::c_void, initial_owner: i32, name: *const u16) -> isize;
+        fn CloseHandle(handle: isize) -> i32;
+        fn AttachConsole(dwProcessId: u32) -> i32;
+    }
+    pub struct MutexGuard(isize);
+    impl Drop for MutexGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe { let _ = CloseHandle(self.0); }
+            }
+        }
+    }
+    pub fn acquire_marker_mutex() -> MutexGuard {
+        let wide: Vec<u16> = OsStr::new("AkseraSingleInstance").encode_wide().chain(Some(0)).collect();
+        let h = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
+        MutexGuard(h)
+    }
+    pub fn attach_parent_console() {
+        unsafe { let _ = AttachConsole(ATTACH_PARENT_PROCESS); }
+    }
+}
+
 fn main()->eframe::Result {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        #[cfg(windows)]
+        win_instance::attach_parent_console();
+        println!("Aksera {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--uninstall-cleanup") {
+        let purge = args.iter().any(|a| a == "--purge-user-data");
+        export_ui::run_uninstall_cleanup(purge);
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let _instance_mutex = win_instance::acquire_marker_mutex();
     let options=eframe::NativeOptions {viewport:egui::ViewportBuilder::default().with_inner_size([1440.0,860.0]).with_min_inner_size([1366.0,768.0]).with_icon(brand::window_icon()),..Default::default()};
     eframe::run_native(text::TITLE(),options,Box::new(|cc|{
         let dark=cc.egui_ctx.global_style().visuals.dark_mode;

@@ -307,6 +307,49 @@ pub fn uninstall_test_fonts_at(state_path: &Path, unregister_in_os: bool) {
     let _ = std::fs::remove_file(state_path);
 }
 
+pub fn uninstall_cleanup_in(roots: &[PathBuf], purge_user_data: bool, unregister_in_os: bool) {
+    for root in roots {
+        let state_path = root.join("test-fonts.json");
+        uninstall_test_fonts_at(&state_path, unregister_in_os);
+    }
+    if purge_user_data {
+        let mut provider_ids = Vec::new();
+        for root in roots {
+            let providers_path = root.join("ai-providers.json");
+            if let Ok(raw) = std::fs::read_to_string(&providers_path) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    if let Some(arr) = val.get("providers").and_then(|v| v.as_array()) {
+                        for item in arr {
+                            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                                provider_ids.push(id.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        font_editor_agent::keyring_store::delete_all_aksera_keys(&provider_ids);
+        for root in roots {
+            if root.exists() {
+                let _ = std::fs::remove_dir_all(root);
+            }
+        }
+    }
+}
+
+pub fn run_uninstall_cleanup(purge_user_data: bool) {
+    let mut roots = Vec::new();
+    if let Some(a) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(a).join("Aksera"));
+    }
+    if let Some(l) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        let p = PathBuf::from(l).join("Aksera");
+        if !roots.contains(&p) {
+            roots.push(p);
+        }
+    }
+    uninstall_cleanup_in(&roots, purge_user_data, true);
+}
 pub fn build_browser_test_html(
     family_name: &str,
     woff2_filename: &str,

@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/app", "crates/core", "crates/io", "crates/agent", "crates/mcp"]
+resolver = "2"
+
+[profile.release]
+strip = true

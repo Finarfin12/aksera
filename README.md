@@ -1,0 +1,86 @@
+![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
+
+# Aksera 0.6.3
+
+Offline Windows font project editor, built with Rust and egui. Switch between English and Indonesian in View > Language without restarting. On first launch the interface follows the Windows display language, using English for languages other than Indonesian.
+
+## Download
+
+Get the portable ZIP for Windows 10/11 (x64) from [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest). Extract it anywhere and run `aksera.exe`; `aksera-mcp.exe` is only needed to connect Claude Desktop or Codex. No installation or administrator rights are required. Each release lists SHA-256 checksums. A per-account `setup.exe` installer is planned for 0.6.4. The executables are not code-signed yet, so Windows SmartScreen may ask for confirmation on first launch.
+
+## Workflow
+
+- Create a project or open a UFO folder through the native Windows dialog. Edit glyphs, then save through Project. Saves stage and read back the project before replacing the destination; an external edit is rejected. Crash journals restore the preceding complete project. A separate recovery copy updates after 60 seconds of unsaved work.
+- Browse, search, add and delete Western European Latin glyphs. Draw cubic outlines with pen, rectangle and ellipse tools; move anchors and handles, split curves, snap, transform and adjust spacing. Each glyph has its own undo history; project operations also support undo.
+- Use live components, choose a base and accent to build an accented glyph, or batch rename in Pro mode. Referenced glyph deletion and component cycles are rejected.
+- Easy mode hides advanced controls. Pro exposes snapping controls, component offsets, batch rename and advanced font information. Switching modes retains the project and history.
+- Open the guided practice from Help. The separate practice project never replaces the working font. Five available steps cover navigation, an o with opposite contours, a closed v, centering and mode choice. Escape pauses; lessons offer resume and restart. A step advances by itself only after new work; a step that is already satisfied says so and waits for Next.
+- Ctrl+K searches commands in either language. F1 explains the hovered tool. Edit names, family, style, version, copyright and metrics in Font info. Pro adds OS/2 weight, hhea metrics and the final gasp range.
+- The workspace follows a font-specific layout: a menu bar (Project, Edit, Glyph, View, Window, Help), a contextual options bar that follows the active tool, a vertical tool bar, document tabs, rulers in font units, a resizable right dock and a status bar. The status bar shows one message: an action result for 5 seconds, an error until the next action, otherwise the tool hint. While Font overview is active, the dock shows the selected glyph. The Draw and Font info workspaces switch from the menu bar without losing tabs, selection or undo history. A fixed Font overview tab is joined by one tab per open glyph, up to 12; the oldest inactive tab closes first.
+- **Spacing workspace (`Ctrl+2`) and text preview:** switch between Draw (`Ctrl+1`), Spacing (`Ctrl+2`), and Font info (`Ctrl+3`) without losing state. Drag sidebearing edges or kerning pairs, nudge with `Alt+←/→` (±10) and `Alt+Shift+←/→` (±1), and compare with or without kerning. Missing or empty glyphs show as faint gray fallback letters (0.5 em advance; `·` when unsupported by UI font) under a small Preview label. A 120 px live preview strip sits above the status bar in Draw mode (toggle in Window).
+- **Kerning groups and Auto tools:** UFO 3 `kerning.plist` and `groups.plist` (`public.kern1/2`) preserve non-kerning groups and support one group per side, ±UPM validation, exception audit (Pro), Auto-space, and Kern to distance, all with chronological font-level undo.
+- **Check & Clean up (`F7`), Thickness map (Pro), and Shape eraser (Pro):** run live checks C1–C9 with one-click fixes, Fix all (single undo), per-glyph ignore stored in UFO `com.aksera.check.ignore`, incremental scan for fonts over 2,000 glyphs, red error dots on glyph cards, clickable `⛔/⚠` status bar counter, boolean operations powered by `linesweeper 0.5.0` (MIT OR Apache-2.0), Auto clean up, Simplify preview, Balance handles, Harmonize, Tension, stem thickness map (`n`/`H` reference), and freehand Shape eraser (`Shift+E`).
+- **Style dock, freehand tools, and sketch tracing:** apply Bolden/Thin (fixed sidebearings), Slant, Scale width, Round corners, Outline, Shadow, Ink trap, and Stroke to shape with live canvas/dock preview and single undo; draw with Pencil (`N`), Stem brush (`B`, with "From Measure"), Knife (`K`), and Ruler (`G` for UFO 3 guidelines); import PNG/JPG sketches into UFO `images/` and run Auto trace (`marching squares` + `kurbo`).
+- Guided tour includes the "Type a word in preview" step, and Help › Lessons includes Spacing, Check/Clean up, and Style/Sketch lesson cards.
+- Open Settings with Ctrl+, to configure General, Appearance, Saving, Canvas, Shortcuts (Pro), and AI. Changes save immediately to `settings.json`; corrupt files are backed up automatically. Existing `FontEditor` application data migrates safely to `Aksera` on first launch.
+- **AI & MCP (off until enabled):** Aksera works completely offline by default with no open pipes, ports, or outbound requests. Enable AI in **Settings › AI** to:
+  - **Connect Claude Desktop or Codex via MCP:** choose an external permission level (Read only, Ask first, or Auto in Pro) and copy the ready-to-use configuration snippet pointing to `aksera-mcp.exe`. Aksera communicates over a local Windows named pipe (`\\.\pipe\aksera-mcp-<account>`) protected by a per-session random token.
+  - **Use an in-app AI engine:** configure your own API key (Anthropic, OpenAI / compatible, or Gemini formats; keys are stored in Windows Credential Manager and never written to settings, project files, or logs; model lists are fetched live from the provider's endpoint) or detect an installed subscription CLI (`claude`, `codex`, `gemini`, or custom).
+  - **What is sent:** only the active font summary, glyph outlines/metrics, check findings, or preview PNGs (`render_glyph`/`render_text`) needed for your request in `Ctrl+K`, **Help › Ask**, **Check › Explain**, or **Spacing › Ask feedback**. Write actions show a before/after permission card (`[Allow]` / `[Deny]`), record an entry in **Window › AI Activity**, and group changes into a single `"AI: ..."` undo step. Includes `run_checks` (cursor-paginated), `fix_findings`, `transform_glyphs`, and `create_glyph` (no glyph delete tool).
+- **SVG & Font Import (`0.6.3`):**
+  - **SVG into active glyph:** **Project › Import SVG into active glyph...** (`Ctrl+K`, or drag-and-drop `.svg`) flattens transforms and groups offline via `usvg 0.45.1`, converts `evenodd` rings and arcs/quadratics to C2-valid cubic contours, reports ignored elements (text, images, gradients, fill colors, strokes, `clipPath`/`mask`/`filter`, open paths) by count, enforces 5 MB / 20,000-point limits with no external loads, and supports Letter kind sizing, Replace/Append, and single undo.
+  - **Open TTF/OTF/TTC/OTC:** **Project › Open font...** (`Ctrl+K`, or drag-and-drop when no project is open) reads fonts via `skrifa`/`read-fonts`, supports collection picking and default variable instances, previews summary, `fsType` embedding permissions, and excluded tables, converts quadratic curves and TrueType composites to UFO components on a background thread with Cancel, and writes atomically without modifying the original font file.
+- **Photo & Handwriting Import (`0.6.2`):**
+  - **Single-letter photo:** **Glyph › Import letter photo...** cleans PNG/JPG photos offline, removes ruled lines (auto-deskewing up to ±15° from ruled lines, or manual ±15° Rotate slider on plain paper), traces closed contours, fits to font metrics, and supports Replace/Append in one undo.
+  - **Handwriting sheets:** **Project › Create handwriting sheet...** generates printable `A4`/`Letter` vector PDFs with 4 corner markers, guide lines, and a 12-dot page code; **Project › Import handwriting sheet...** straightens perspective, reads the page code, and imports ready boxes in one undo.
+  - **Free-photo letter guess:** **Glyph › Import letters from free photo...** separates letters offline, optionally asks a vision-capable AI model to label each numbered box (with pre-send provider notice), and lets you edit/accept/reject before inserting in one undo.
+- **Export (`Ctrl+Shift+E`) and Live Testing:**
+  - **Export TTF & WOFF2:** open **Project › Export font** (`Ctrl+Shift+E`), choose TTF and/or WOFF2 (OTF coming soon), pick a destination folder, and export in the background with status-bar progress, Cancel, overwrite confirmation, and atomic temp-file writes powered by `fontc 2.0.1` and `ttf2woff2 0.14.1`.
+  - **Pre-export check:** blocks export on missing `.notdef`/`space` (one-click Fix creates both in one undo), missing family/style, clipped ascender/descender metrics, or C1–C9 outline errors, with Show/Fix actions; warns on empty glyphs, missing Unicode, or dangling kerning.
+  - **Test in Windows & Browser:** **Project › Test in Windows** temporarily installs the font per-account in `%LOCALAPPDATA%\Microsoft\Windows\Fonts` and `HKCU` (suffixed `" Test"`/`" Uji"`) and removes it automatically on exit or next launch; **Project › Test in browser** opens an offline local preview page with ID/EN pangrams, `A–Z`, `a–z`, `0–9`, stepped sizes, and a free typing box.
+- Top bar workspace switchers, save status, search, settings, help, contextual outline actions (Smooth point, Corner point, Straighten, Close contour), Glyph dock category filters (`A`, `a`, `12`, `?!`, box with `⋯` in one row with filled-count tooltips), dock action buttons (Outline, Reference glyph, Components, Spacing, Transform, Point, Selected glyph, Snap), and dialog/tab close buttons use consistent painted icons (minimum 28x28) with localized tooltips, shortcuts, accessibility names, and disabled reasons. Separate Zoom in (Z) and Zoom out (Shift+Z) tools support click, drag-box zoom, Alt reversal, and fixed zoom steps (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Alt+0`, `Ctrl+1/2/3`).
+- The Window menu shows or hides each panel and resets the layout. Tab hides the dock on small screens. Tab list, panel visibility, group tabs, collapsed groups and dock width are stored per user in the application settings, never in the UFO.
+- A tracing guide is read at runtime from Windows Segoe UI or Arial. No system font file is bundled or copied into the project.
+
+## Run locally
+
+From this app folder:
+
+```powershell
+$env:PATH = 'C:\vektora-tools\mingw64\bin;' + $env:PATH
+cargo run --release --locked --offline -p font-editor-app
+```
+
+The executable is `target/x86_64-pc-windows-gnu/release/aksera.exe`. PATH changes affect this shell only. A fresh computer needs a compatible Rust toolchain, GNU linker and cached dependencies. Prebuilt executables are published on GitHub Releases.
+
+Settings, practice and recovery live in `%APPDATA%/Aksera` (`%LOCALAPPDATA%/Aksera` if `APPDATA` is empty); application preferences never enter the UFO. If both are empty, the editor shows an error and writes none of these files. A test run may use `--zztest-data` with an isolated directory whose name starts with ZZTest; a relative path is placed under the same base folder, never the working folder. Diagnostic flags require a debug build or the qa feature.
+
+## Verification and scope
+
+Run `cargo test --workspace --locked --offline`, debug and release builds. The library-only compiler probe uses `cargo test -p font-editor-io --features fontc-probe --test fontc_probe --locked --offline`. It compiles exactly three input glyphs and checks the resulting TTF, including the generated .notdef.
+
+The layout targets a 1366x768 minimum size. Test screenshots and reports are kept outside this repository.
+
+Quadratic contours in UFO files are rejected; quadratic curves in opened TTF/OTF files are converted to cubic. Edited outline point identifiers and point metadata are not guaranteed to survive. Batch rename rejects projects containing feature code rather than rewriting that code unsafely. Recovery preserves project data and draft font information, not undo history. OTF export, macOS builds and code signing are not available yet.
+
+## Dependencies
+
+Native dialogs: rfd 0.18.0, MIT. Font compiler: fontc 2.0.1, MIT/Apache-2.0. WOFF2: ttf2woff2 0.14.1. SVG parsing: usvg 0.45.1, Apache-2.0/MIT. Phosphor icons: egui-phosphor 0.15.0, MIT/Apache-2.0. Font reading: skrifa 0.49.0 and read-fonts, MIT/Apache-2.0. Exact dependencies are recorded in Cargo.lock. The core and IO crates do not depend on the GUI. The test font in `tests/fixtures/ofl` is Source Sans 3 under the SIL Open Font License (see `OFL.txt`).
+
+## License
+
+Aksera is released under the MIT License. See `LICENSE`.
+
+Switching Easy/Pro keeps dock group positions stable; advanced tabs reserve their space while hidden in Easy mode.
+
+## Version 0.2.3
+
+Aksera adds an original temporary Ak monogram, icon workspace controls, a save indicator, separate zoom tools, fixed zoom steps and Settings (Ctrl+,). The six main menus keep their text labels. Contextual point actions use four distinct geometry icons with accessible names and disabled explanations.
+
+Settings has General, Appearance, Saving, Canvas and Shortcuts sections with immediate persistence and section resets. Language, theme, interface size, startup behavior, grid snapping, installed guide fonts, point sizes and autosave backups are configurable. Shortcuts can be edited in Pro with collision warnings; Easy shows them read-only. Autosave writes the open project and retains the configured number of application backups; crash recovery remains separate.
+
+Application data migrates from the previous application folder to Aksera by rename, with a staged copy fallback preserving the source. Corrupt settings are copied before initial values are used. Test data remains isolated using `--zztest-data`; migration testing uses marked folders. No UFO is migrated.
+
+Zoom: Z zooms in, Shift+Z zooms out, Alt reverses the tool, and dragging a zoom-in rectangle fits that area. Ctrl+= and Ctrl+- change canvas zoom; Ctrl+0 fits and Ctrl+Alt+0 restores actual size. Ctrl+1 opens Draw and Ctrl+3 opens Font info. Ctrl+2 is reserved for the future Spacing workspace. Measure, live mirror, overshoot overlays, AI and export remain outside this version.
+
+Dialog, panel and tab close controls use a shared drawn cross with localized accessible names and a minimum 28-point target. Close contour keeps its distinct contour icon; Cancel and component removal retain their existing meanings.

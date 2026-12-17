@@ -1,0 +1,9 @@
+[package]
+name = "font-editor-core"
+version = "0.6.3"
+edition = "2024"
+publish = false
+
+[dependencies]
+kurbo = "=0.13.1"
+linesweeper = "=0.5.0"

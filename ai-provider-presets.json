@@ -1,0 +1,63 @@
+{
+  "providers": [
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "api_format": "anthropic",
+      "base_url": "https://api.anthropic.com"
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "api_format": "openai",
+      "base_url": "https://api.openai.com/v1"
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "api_format": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "api_format": "openai",
+      "base_url": "https://openrouter.ai/api/v1"
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "api_format": "openai",
+      "base_url": "https://api.groq.com/openai/v1"
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama (Lokal)",
+      "api_format": "openai",
+      "base_url": "http://localhost:11434/v1"
+    }
+  ],
+  "clis": [
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "command": "claude",
+      "version_args": ["--version"],
+      "prompt_args": ["-p", "--output-format", "text"]
+    },
+    {
+      "id": "codex",
+      "name": "Codex CLI",
+      "command": "codex",
+      "version_args": ["--version"],
+      "prompt_args": ["exec"]
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "command": "gemini",
+      "version_args": ["--version"],
+      "prompt_args": ["-p"]
+    }
+  ]
+}

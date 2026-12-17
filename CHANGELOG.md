@@ -1,0 +1,124 @@
+# 0.6.3, 2026-12-17
+
+- **SVG Import (`crates/io/src/svg_import.rs`, `crates/app/src/import_ui.rs`):** **Project › Import SVG into active glyph...** (`Ctrl+K`, drag-and-drop `.svg`) powered by `usvg 0.45.1` (`default-features = false`, Apache-2.0 OR MIT). Flattens transforms/groups/`<use>`, converts `rect`/`circle`/`ellipse`/`polygon`/closed `polyline`/arcs/quadratic curves to cubic contours, normalizes `fill-rule="evenodd"` to nonzero with C2 winding, lists ignored items per kind with counts (text, raster images, gradients, fill colors, strokes, `clipPath`/`mask`/`filter`, open paths), enforces 5 MB / 20,000-point limits without loading external resources, and supports Letter kind scaling, preview, Replace/Append, and single undo.
+- **Open TTF/OTF as New UFO Project (`crates/io/src/font_import.rs`, `crates/app/src/import_ui.rs`):** **Project › Open font...** (`Ctrl+K`, drag-and-drop when no project is open) powered by `skrifa 0.49.0` / `read-fonts 0.46.0`. Supports `.ttf`, `.otf`, `.ttc`/`.otc` collection picker, and variable fonts (default instance); rejects WOFF/WOFF2 with a clear message; previews family/style/glyph count/UPM/outline format, `OS/2.fsType` embedding permission (with yellow warning for Restricted), and excluded tables (kerning, OpenType features, hinting, bitmap, color, variation); prevents overwriting existing folders; converts TrueType quadratics to exact cubics and reverses TrueType winding, maps TrueType composites to UFO components, preserves `cmap` multi-Unicode mappings and `post`/CFF/fallback names, runs on a background thread with Cancel, and writes atomically via a temporary folder without touching the source file.
+
+# 0.6.2, 2026-12-17
+
+- **Photo to Letter (`A2b`, `crates/io/src/photo.rs`, `crates/app/src/photo_ui.rs`):** Glyph › Import letter photo cleans PNG/JPG photos offline (EXIF orientation, max 3,000 px downscale, Bradley-Roth + Otsu adaptive thresholding, ruled-line & speck removal, automatic ruled-line deskew up to ±15° without shape-guessing, manual Rotate slider ±15° at 0.5° steps with baseline guide, marching squares + `kurbo` trace, metric fitting, auto clean up, Replace/Append/Cancel, max 1,024 px background image, single undo).
+- **Handwriting Sheets (`crates/io/src/handwriting.rs`):** Project › Create handwriting sheet generates vector PDFs (`A4`/`Letter`, 6×7 grid, 4 corner markers, guide lines, 12-dot page strip, matching JSON layout) without external PDF crates; Project › Import handwriting sheet aligns perspective via the 4 corner markers, reads the 12-dot code, crops boxes, and shows a status grid (`Ready` / `Empty` / `Failed`) with single-undo insertion.
+- **Free-Photo Letter Guessing (`crates/io/src/free_photo.rs`):** Glyph › Import letters from free photo splits letters offline (merging `i`/`j` dots and diacritics), draws numbered boxes (`<= 1,568 px`), discloses provider before sending to vision-capable AI models, validates `{number: char}` JSON, and lets users edit/accept/reject in one undo (with manual fallback when AI is off).
+- **Lessons (`Help › Lessons`):** added "Font from your handwriting" / "Font from your handwriting" (`LESSON_HANDWRITING_T`).
+
+# 0.6.1, 2026-12-17
+
+- **Check, Style, & Glyph Creation Tools for AI (`A2a`):** added `run_checks` (with C1–C9 / glyph filters and 500-finding cursor pagination), `fix_findings` (using the same `check.rs` auto-fix logic as the Check dock, skipping C9 with reasons, single `"AI: ..."` undo), `transform_glyphs` (using the exact `style.rs` effects and ranges, gating Pro effects in Easy mode), and `create_glyph` (UFO name validation and duplicate Unicode rejection naming the owning glyph, with no delete tool) across `crates/agent`, `crates/mcp`, and `crates/app`.
+- **Explain Finding (`Check` dock):** added an Explain (`?`) button on every C1–C9 finding group with offline built-in ID/EN explanations (problem, impact, and how to fix) plus an optional "Ask AI about this glyph" action when an in-app AI provider is active (sending finding code/count, glyph summary, and `render_glyph` PNG when vision is supported, with per-session disclosure and token logging).
+- **Nested Plan Undo Fix:** nested `begin_ai_undo` / `commit_ai_undo` calls from multi-step `Ctrl+K` plans now collapse into a single undo step that restores the entire project byte-for-byte.
+
+# 0.6.0, 2026-12-17
+
+- **Font Export (`TTF` + `WOFF2`, `Ctrl+Shift+E`):** Project › Export font opens the export dialog (`crates/io/src/export.rs`, `crates/app/src/export_ui.rs`) with TTF and WOFF2 toggles (OTF coming soon), destination folder picker (`<project>/export/`), overwrite confirmation, background compilation via `fontc 2.0.1` + `ttf2woff2 0.14.1` (MIT OR Apache-2.0; transitive `brotli 9.1.6` BSD-3-Clause AND MIT), atomic write via temp file, status bar progress with Cancel, and Open folder action on completion.
+- **Pre-export Check:** validates `.notdef`, `space`, non-empty family/style, ascender/descender bounds, and C1–C9 errors (blocking export with Show/Fix actions and one-undo `.notdef`/`space` auto-creation), plus warnings for empty glyphs, unmapped glyphs, and dangling kerning.
+- **Test in Windows & Test in Browser:** Project › Test in Windows installs a temporary per-account font (`%LOCALAPPDATA%\Microsoft\Windows\Fonts\Aksera-Uji-*.ttf`, `HKCU\...\Fonts`, `WM_FONTCHANGE`, `" Uji"`/`" Test"` family suffix) tracked in `%APPDATA%\Aksera\test-fonts.json` and automatically uninstalled on exit, next test, or next launch after a crash. Project › Test in browser generates an offline local `index.html` + WOFF2 with ID/EN pangrams, `A–Z`, `a–z`, `0–9`, stepped sizes, and free typing box.
+
+# 0.5.0, 2026-12-16
+
+- **External AI via MCP (`aksera-mcp.exe`):** stdio MCP server powered by `rmcp 3.15.0` (Apache-2.0) bridged over a user-scoped Windows named pipe (`\\.\pipe\aksera-mcp-<account>`) with a per-session random token (`%APPDATA%\Aksera\mcp-token`). Off until enabled in Settings › AI. Exposes 15 A1 tools (`font_info`, `list_glyphs`, `get_glyph`, `render_glyph`, `render_text`, `get_spacing`, `get_kerning`, `list_groups`, `list_commands`, `set_spacing`, `set_kerning`, `auto_space`, `kern_to_distance`, `set_group`, `run_command`) with hard bounds (`<= 200` glyphs / `<= 2,000` pairs), `ai`-marked commands, and single-step `"AI: ..."` undo.
+- **Settings › AI (`crates/app/src/ai_ui.rs`, `crates/agent/src/providers.rs`, `crates/agent/src/keyring_store.rs`):** permission levels (Off / Read only / Read and edit, ask first / Read and edit without asking [Pro]), copy-ready Claude Desktop & Codex snippets, in-app AI engine (Off / Own API key / Subscription CLI / External AI only), dynamic provider list in `%APPDATA%\Aksera\ai-providers.json` (no keys) + quick presets in `ai-provider-presets.json`, API keys stored in Windows Credential Manager (`Aksera/ai/<provider>` via `keyring 4.2.0`), live model list fetching from Anthropic/OpenAI/Gemini endpoints (`ureq 3.6.0` + `rustls 0.23.49` + `ring 0.17.14`) with 24-hour cache in `%APPDATA%\Aksera\ai-models.json`, subscription CLI detection (`claude`, `codex`, `gemini` or custom CLI), and per-session token limits.
+- **Permission Card, AI Activity Panel, Natural-Language `Ctrl+K`, & Tutor:** before/after preview permission card (`[Allow]` / `[Deny]`), AI Activity log (Window › AI Activity), plain-language planning in `Ctrl+K` (`[Run]` / `[Cancel]` with single undo), Help › Ask tutor (offline lesson search when AI is off), and Spacing › Ask feedback (sends `render_text` PNG when vision is supported).
+
+# 0.4.2, 2026-12-16
+
+- Knife tool (`K`) icon updated to `ico::KNIFE` (`egui-phosphor`) across toolbar, menu, and command palette.
+- Text preview strip (`crates/app/src/spacing.rs`, used in bottom Draw strip and Spacing dock): empty or missing glyphs now render as faint gray UI-font letters (`weak_text_color`, 0.5 em advance) instead of placeholder boxes; spaces stay blank, and characters unsupported by the UI font render as a faint `·`.
+- Added a subtle top-left `Pratinjau` / `Preview` label with localized tooltip on the preview strip.
+
+# 0.4.1, 2026-12-16
+
+- Style dock (`crates/core/src/style.rs`, `crates/app/src/style_ui.rs`) in Draw workspace: scope selector (This glyph / Selected glyphs / All glyphs), slider + numeric box per effect, faint canvas preview + mini dock preview before Apply, single undo per Apply, and automatic clean up after every effect so no new C1–C9 errors appear.
+- Easy Style effects: Bolden / Thin (−100..+100 u, fixed sidebearings), Slant (−30°..+30° around baseline with extrema re-added), Scale width (50%..200% around glyph center), and Round corners (0..200 u for corners < 160°).
+- Pro Style effects: Outline, Shadow, Ink trap, and Stroke to shape (flat or round cap).
+- Freehand drawing tools (`crates/core/src/freehand.rs`): Pencil (`N`, `kurbo` curve fitting, Smoothness slider, auto-close within 8 px), Stem brush (`B`, fixed width with "From Measure" button, Round/Flat cap, auto-union), Knife (Pro, `K`, straight-line split via `boolean.rs`), and Ruler (Pro, `G`, UFO 3 glyph guidelines, `Shift` 15° lock, `Alt+drag` font guidelines).
+- Sketch import and Auto trace (`crates/io/src/sketch.rs`): Glyph › Import sketch image (PNG/JPG decoded via `image 0.25.10` with offline `zune-jpeg 0.5.15` / `zune-core 0.5.3` MIT/Apache-2.0/Zlib, copied into UFO `images/` as PNG without modifying source), Clarity slider, unlockable background layer move, and Marching Squares + `kurbo` Auto trace with single undo.
+- Help › Lessons adds two Style & Sketch lesson cards in ID and EN.
+- Developer: `--zztest-dock style` added alongside `check|cleanup|thickness` (active only together with `--zztest-data`).
+
+# 0.4.0, 2026-12-16
+
+- Boolean geometry engine selected after T-150 head-to-head benchmark behind `crates/core/src/boolean.rs`: `linesweeper 0.5.0` (MIT OR Apache-2.0; transitive `rustc-hash 2.1.5` Apache-2.0 OR MIT) passed 81/81 operations with 0 failures, max 7.064 ms on a 1,000-node contour, and 26,036,501 bytes release binary (vs. `flo_curves 0.3.1`: 6 winding failures, `roots 0.0.6` BSD-2-Clause, 11.876 ms max, 26,435,305 bytes). `flo_curves` removed from dependencies.
+- Outline checks C1–C9 (`crates/core/src/check.rs`): open contours, winding direction, missing extrema, overlaps/self-intersections, duplicate contours, tiny contours, redundant/duplicate points, problematic components, and duplicate Unicode codes across the font.
+- Check & Clean up dock (`F7`): scope selector (This glyph / Selected glyphs / All glyphs), grouped error/warning findings, one-click Fix and Fix all (single undo with summary), jump to location, Ignore per glyph saved in UFO glyph lib `com.aksera.check.ignore`, live background check (500 ms debounce), incremental scan with progress bar and cancel for fonts > 2,000 glyphs, 6 px red error dot on glyph map cards, canvas check markers toggle, and clickable `⛔ N  ⚠ M` status bar indicator.
+- Clean up panel: Auto clean up (overlap → winding → extrema → redundant points → round coordinates, single undo with component-skip note), Union, Subtract, Simplify with tolerance slider (0.5–10 units) and preview, Round coordinates, Add extrema, Fix direction; Pro adds Intersect, Balance handles, Harmonize, and numeric segment Tension (0–100%).
+- Stem thickness map (Pro): horizontal slice comparison against `n`/`H` stem references (±10% neutral, orange thicker, blue thinner) with live value tooltip.
+- Shape eraser tool (Pro, `Shift+E`): freehand drag with configurable brush width (4–200 units) subtracted from contours on release; single undo step, no undo on empty drag.
+- Spacing workspace polish: friendly group labels in the Pairs dock ("Left group A, right V" / "Kelompok kiri A, kanan V") with raw `public.kern1/2` names in tooltip.
+- Help › Lessons adds Check and Clean up cards in ID and EN.
+- Developer: added `--zztest-dock check|cleanup|thickness` flag (active only together with `--zztest-data`).
+
+# 0.3.0, 2026-12-16
+
+- Spacing workspace (`Ctrl+2`): options bar (text presets, size 24–400, bearing numbers, kerning toggle), left tool strip (Select, Kerning, Hand, Zoom), horizontally scrollable edit row with edge dragging, kerning drag, and `Alt+←/→` (±10) / `Alt+Shift+←/→` (±1) nudges.
+- Multi-line paragraph preview with Same/Custom tabs and dashed 0.5 em boxes for missing or empty glyphs, plus a 120 px bottom preview strip in the Draw workspace (toggled in Window menu, cached flattened outlines).
+- Sidebearing model with anchors: setting left bearing shifts contours, components, and anchors together with whole-unit rounding and preserves INV-3; space glyphs expose width only.
+- UFO 3 kerning and group model (`public.kern1.*` / `public.kern2.*`): strict lookup precedence, affected-pair count, exception creation, Pro exception audit and redundant cleanup, one group per side, ±UPM bounds, and preservation of non-kerning groups in `groups.plist`.
+- Font-level chronological undo/redo timeline in the Spacing workspace across sidebearing, kerning, and group edits.
+- Auto-space (depth-slice formula referencing `n`/`H`, Easy tightness `-50..+50`, Pro `D` and references) and Kern to distance (5-unit slice gap target, Pro minimum delta), each as a single undo step.
+- Guided tour adds the "Type a word in preview" step and Help › Lessons adds four Spacing lesson cards in ID and EN.
+- Developer: added `--zztest-workspace spacing` and `--zztest-spacing-text` QA flags (active only together with `--zztest-data`) for automated Spacing workspace capture without synthetic input.
+
+# 0.2.6, 2026-12-16
+
+- Glyph dock category filters converted to a single-row icon strip (`A`, `a`, `12`, `?!`, and glyph box with `⋯` for Extras — no `+`), minimum 30x28 logical targets, fitting inside the narrowest dock width.
+- Localized tooltips show each category name and filled count (for example `Kapital (A–Z) · 3/26 terisi` / `Uppercase (A–Z) · 3/26 filled`); accessibility names match the category names. Other segment tabs remain text.
+
+# 0.2.5, 2026-12-16
+
+- Dock action buttons converted to consistent painter-drawn icon rows (minimum 28x28 logical targets) with localized tooltips, shortcuts, accessibility names, and specific disabled reasons.
+- Outline dock: Delete point (dot with minus, `Delete` shortcut), Clear glyph (glyph box with slash, red only on hover), Close contour (shared with options bar), and Reverse contour (circle with two opposing arrows) grouped in one compact row.
+- Other docks audited and updated: Reference glyph (Copy reference outlines), Components (Add component, painted Remove component cross), Spacing (Center), Transform (Mirror H, Mirror V, Apply), Point (Smooth, Corner, Straighten), Selected glyph (Open), and Snap (Reset measurement). Tabs, dropdowns, main menus, dialog buttons, and status text remain text.
+
+# 0.2.4, 2026-12-16
+
+- Final Aksera branding: embedded Windows .exe icon (`aksera.ico`), window/taskbar icon, menu bar mini logo, and theme-aware long logos on About and Welcome. Removed the temporary "Ak" monogram.
+- Measure tool (`M`): drag to read distance, angle, and stem thickness at every contour intersection; Shift locks 0/45/90 degrees; clears on tool switch and is never saved to UFO.
+- Live mirror toggle: mirrors drawn shapes (Pen, Rectangle, Ellipse) and dragged points across the glyph center width; joins half-contours on close without duplicating axis points; single undo step; turns off automatically on glyph switch.
+- Overshoot zones toggle: displays horizontal overshoot bands at baseline, x-height, and cap height based on Canvas settings and marks curved extrema outside the bands.
+- Compare glyph source in Reference glyph dock: pick another glyph from the project to show faintly alongside the system guide without saving it into the active glyph.
+- Lessons dialog adds a "Drawing aids" card; updated ID/EN strings, F1 quick help, and README EN/ID with the long PNG logo.
+
+# 0.2.3, 2026-12-16
+
+- Aksera title, temporary Ak monogram, executable name and application-data migration.
+- Icon workspace, save, search, help and settings controls; distinct contextual geometry icons.
+- Separate zoom tools, anchored fixed steps, area zoom, Alt reversal and exact modifier shortcuts.
+- Immediate five-section Settings, startup choices, corrupt-file backups, installed guide fonts, autosave retention and Pro shortcut editing.
+- Shared painted close crosses across dialogs and document tabs, with localized names and 28-point targets.
+- Existing Easy/Pro layout and project isolation retained; no new dependencies or later-stage tools.
+
+# Changelog
+
+## 0.2.2, Stage 2.13
+
+- Fixed: Easy and Pro now reserve identical dock tab header space, so switching modes does not move other groups.
+
+- Font overview no longer shows the glyph grid twice; the dock shows the selected glyph with an Open button.
+- The status bar shows one message. Action results expire after 5 seconds or at the next action; errors stay until the next action.
+- Guided practice: Next advances exactly one step. Already satisfied steps say so instead of skipping ahead.
+- Transform rounds points, handles and component offsets to whole units in one undo step.
+- Tabs for glyphs that no longer exist are closed on open, with a status message.
+- Fixed: a relative `--zztest-data` path or an empty `APPDATA` no longer writes into the working folder.
+- The tour's spacing step now scrolls the Spacing group into view in the dock.
+- Shortened the English title of the last tour step to "Choose a mode" so it is not cut off.
+
+## 0.2.1, Stage 2.11
+
+Visual and layout overhaul. Font-specific workspace: menu bar with Window menu, contextual options bar, vertical tool bar, document tabs (fixed Font overview plus up to 12 glyph tabs), rulers in font units, resizable right dock with three collapsible tabbed groups, status bar with glyph navigation, and a Font info workspace. Layout and open tabs persist in the application settings, never in the UFO; Reset layout restores defaults. The tour highlights sections by identifier and its texts follow the new positions in English and Indonesian. No new dependencies. No Stage 3 features.
+
+## 0.2.0, Stage 2
+
+Project lifecycle and crash recovery; Western Latin glyph management; live components and accents; project undo; Easy/Pro modes; guided isolated practice; command palette and contextual help; editable font information; live English/Indonesian localization; native Windows project dialogs; library-only fontc compiler probe. No Stage 3 features or online release.
+
+## 0.1.0
+
+Stage 1b cubic outline editor and runtime tracing guides.

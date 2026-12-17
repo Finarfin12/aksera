@@ -1,0 +1,86 @@
+![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
+
+# Aksera 0.6.3
+
+Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui. Bahasa Indonesia dan Inggris bisa diganti lewat Tampilan > Bahasa tanpa restart. Saat pertama dibuka, bahasa mengikuti Windows; bahasa selain Indonesia memakai Inggris.
+
+## Unduh
+
+Ambil ZIP portabel untuk Windows 10/11 (x64) di [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest). Ekstrak di mana saja lalu jalankan `aksera.exe`; `aksera-mcp.exe` hanya dibutuhkan untuk menyambung Claude Desktop atau Codex. Tidak perlu dipasang dan tidak perlu hak administrator. Setiap rilis mencantumkan checksum SHA-256. Pemasang `setup.exe` per akun direncanakan di 0.6.4. Berkas aplikasi belum ditandatangani, jadi Windows SmartScreen bisa meminta konfirmasi saat pertama dibuka.
+
+## Alur kerja
+
+- Buat proyek atau buka folder UFO lewat dialog Windows. Edit glyph lalu simpan dari menu Proyek. Penyimpanan menyiapkan salinan dan membacanya kembali sebelum mengganti tujuan; perubahan dari luar ditolak. Jurnal pemulihan mengembalikan proyek lengkap sebelumnya bila proses terputus. Salinan pemulihan terpisah diperbarui setelah 60 detik pekerjaan belum disimpan.
+- Cari, tambah, hapus, dan jelajahi glyph Latin Eropa Barat. Gambar kontur kubik memakai pena, kotak, dan elips; geser titik dan gagang, tambah titik, gunakan snap, ubah bentuk dan atur spasi. Riwayat undo terpisah per glyph; operasi proyek juga bisa di-undo.
+- Pakai komponen yang mengikuti perubahan glyph sumber. Pilih glyph dasar dan aksen untuk membuat huruf beraksen. Mode Pro menyediakan ganti nama massal. Penghapusan glyph yang dirujuk dan rujukan melingkar ditolak.
+- Mode Mudah menyembunyikan pengaturan lanjutan. Mode Pro menampilkan snap, posisi komponen, ganti nama massal, dan Info font lanjutan. Pergantian mode menjaga proyek dan riwayat.
+- Tur dari Bantuan memakai proyek latihan terpisah. Lima langkah mencakup navigasi, o dengan kontur berlawanan, v tertutup, tengahkan, dan pilihan mode. Esc menjeda; Pelajaran menyediakan lanjut dan mulai ulang. Langkah maju sendiri hanya setelah ada pekerjaan baru; langkah yang syaratnya sudah terpenuhi menampilkan "Sudah selesai" dan menunggu Lanjut.
+- Ctrl+K mencari perintah dalam kedua bahasa. F1 menjelaskan alat yang sedang ditunjuk. Tab Info font mengatur nama, keluarga, gaya, versi, hak cipta dan metrik. Pro menambah bobot OS/2, metrik hhea dan rentang gasp terakhir.
+- Ruang kerja memakai tata letak khusus font: bilah menu (Proyek, Sunting, Glyph, Tampilan, Jendela, Bantuan), bilah opsi yang mengikuti alat aktif, bilah alat vertikal, tab dokumen, penggaris dalam satuan font, panel samping di kanan yang bisa diubah lebarnya, dan bilah status. Bilah status menampilkan satu pesan: hasil aksi selama 5 detik, galat sampai aksi berikutnya, selain itu petunjuk alat. Saat Ikhtisar font aktif, panel samping menampilkan Glyph terpilih. Ruang kerja Gambar dan Info font berganti dari bilah menu tanpa kehilangan tab, pilihan atau riwayat undo. Tab Ikhtisar font tetap ada, ditambah satu tab per glyph yang dibuka, maksimal 12; tab tidak aktif tertua ditutup lebih dulu.
+- **Ruang kerja Spasi (`Ctrl+2`) dan pratinjau teks:** berpindah antara Gambar (`Ctrl+1`), Spasi (`Ctrl+2`), dan Info font (`Ctrl+3`) tanpa kehilangan state. Seret tepi sidebearing atau pasangan kerning, geser dengan `Alt+←/→` (±10) dan `Alt+Shift+←/→` (±1), serta nyalakan/matikan kerning. Glyph kosong atau belum ada tampil sebagai huruf abu-abu samar (lebar maju 0,5 em; `·` bila tak didukung font UI) di bawah label kecil Pratinjau. Pita pratinjau 120 px tampil di bawah ruang kerja Gambar (atur lewat menu Jendela).
+- **Kelompok kerning dan alat Otomatis:** `kerning.plist` dan `groups.plist` UFO 3 (`public.kern1/2`) menjaga kelompok non-kerning, membatasi satu kelompok per sisi, memvalidasi ±UPM, serta menyediakan Audit pengecualian (Pro), Spasi otomatis, dan Kerning ke jarak dengan undo kronologis tingkat font.
+- **Periksa & Rapikan (`F7`), Peta tebal (Pro), dan Penghapus bentuk (Pro):** cek langsung C1–C9 dengan perbaikan satu klik, Perbaiki semua (satu langkah undo), Abaikan per glyph tersimpan di UFO `com.aksera.check.ignore`, pemindaian bertahap untuk font di atas 2.000 glyph, titik merah galat di kartu glyph, hitungan `⛔/⚠` yang bisa diklik di bilah status, operasi boolean memakai `linesweeper 0.5.0` (MIT OR Apache-2.0), Rapikan otomatis, pratinjau Sederhanakan, Seimbangkan gagang, Harmonisasi, Ketegangan, Peta tebal (acuan `n`/`H`), dan Penghapus bentuk bebas (`Shift+E`).
+- **Dock Gaya, alat gambar bebas, dan jiplak sketsa:** terapkan Tebalkan/Tipiskan (sidebearing tetap), Miringkan, Lebarkan/Sempitkan, Bulatkan sudut, Outline, Bayangan, Ink trap, dan Goresan jadi bentuk dengan pratinjau kanvas/dock dan satu langkah undo; gambar dengan Pensil (`N`), Kuas batang (`B`, dengan "Ambil dari Ukur"), Pisau (`K`), dan Penggaris (`G` untuk garis bantu UFO 3); impor sketsa PNG/JPG ke `images/` UFO dan jalankan Jiplak otomatis.
+- Tur mencakup langkah "Ketik kata di pratinjau", dan Bantuan › Pelajaran menambahkan kartu pelajaran Spasi, Periksa/Rapikan, dan Gaya/Sketsa.
+- Buka Pengaturan dengan Ctrl+, untuk mengatur Umum, Tampilan, Menyimpan, Kanvas, Pintasan (Pro), dan AI. Perubahan langsung disimpan ke `settings.json`; berkas rusak dicadangkan otomatis. Data aplikasi `FontEditor` yang sudah ada dipindahkan dengan aman ke `Aksera` saat pertama dijalankan.
+- **AI & MCP (mati sampai dinyalakan):** secara bawaan Aksera bekerja penuh tanpa internet tanpa pipa, port, atau koneksi keluar. Nyalakan AI di **Pengaturan › AI** untuk:
+  - **Menyambung Claude Desktop atau Codex lewat MCP:** pilih tingkat izin AI luar (Baca saja, Baca dan ubah tanya dulu, atau Tanpa tanya di Pro) lalu salin potongan konfigurasi siap pakai yang mengarah ke `aksera-mcp.exe`. Komunikasi memakai pipa bernama Windows lokal (`\\.\pipe\aksera-mcp-<akun>`) dengan token acak per sesi.
+  - **Memakai mesin AI dalam aplikasi:** tambah penyedia dengan kunci API sendiri (format Anthropic, OpenAI / kompatibel, atau Gemini; kunci disimpan di Windows Credential Manager dan tidak pernah ditulis ke pengaturan, proyek, atau log; daftar model diambil langsung dari endpoint penyedia) atau deteksi CLI langganan yang terpasang (`claude`, `codex`, `gemini`, atau CLI lain).
+  - **Apa yang dikirim:** hanya ringkasan font, data glyph/spasi, temuan periksa, atau gambar pratinjau PNG (`render_glyph`/`render_text`) yang dibutuhkan untuk permintaan Anda di `Ctrl+K`, **Bantuan › Tanya**, **Periksa › Jelaskan**, atau **Spasi › Minta pendapat**. Aksi ubah menampilkan kartu izin sebelum/sesudah (`[Izinkan]` / `[Tolak]`), dicatat di **Jendela › Aktivitas AI**, dan digabung menjadi satu langkah undo `"AI: ..."`. Tersedia juga alat `run_checks` (dengan cursor), `fix_findings`, `transform_glyphs`, dan `create_glyph` (tanpa alat hapus glyph).
+- **Impor SVG & Buka Font (`0.6.3`):**
+  - **SVG ke glyph aktif:** **Proyek › Impor SVG ke glyph aktif...** (`Ctrl+K`, atau tarik-lepas `.svg`) meratakan transformasi dan kelompok secara luring lewat `usvg 0.45.1`, mengubah `evenodd`, busur, dan kuadrat ke kontur kubik sesuai C2, melaporkan elemen yang diabaikan beserta jumlahnya, membatasi 5 MB / 20.000 titik tanpa memuat berkas luar, serta mendukung Jenis huruf, Ganti/Tambahkan, dan satu undo.
+  - **Buka TTF/OTF/TTC/OTC:** **Proyek › Buka font...** (`Ctrl+K`, atau tarik-lepas saat belum ada proyek terbuka) membaca font lewat `skrifa`/`read-fonts`, mendukung pemilih koleksi dan instans bawaan font variable, menampilkan ringkasan, izin semat `fsType`, dan daftar yang tidak ikut, mengonversi kuadrat dan komposit TrueType menjadi komponen UFO di utas latar dengan Batal, serta menulis lewat folder sementara tanpa mengubah berkas font asli.
+- **Impor Foto & Lembar Tulisan Tangan (`0.6.2`):**
+  - **Foto satu huruf:** **Glyph › Impor foto huruf...** membersihkan foto PNG/JPG tanpa internet, menghapus garis buku tulis (pelurusan otomatis hingga ±15° dari garis kertas, atau penggeser Putar ±15° pada kertas polos), menjiplak kontur tertutup, menyesuaikan metrik, dan mendukung Ganti/Tambahkan dalam satu undo.
+  - **Lembar tulisan tangan:** **Proyek › Buat lembar tulisan tangan...** membuat PDF vektor `A4`/`Letter` lengkap dengan 4 penanda sudut, garis bantu, dan strip 12 titik; **Proyek › Impor lembar tulisan tangan...** meluruskan perspektif, membaca kode halaman, dan memasukkan kotak siap dalam satu undo.
+  - **Tebak huruf foto bebas:** **Glyph › Impor huruf dari foto bebas...** memisahkan huruf secara luring, dapat meminta model AI bergambar menebak tiap nomor kotak (dengan pemberitahuan penyedia sebelum kirim), dan memungkinkan Anda mengubah/menerima/menolak sebelum masuk dalam satu undo.
+- **Ekspor (`Ctrl+Shift+E`) dan Uji Langsung:**
+  - **Ekspor TTF & WOFF2:** buka **Proyek › Ekspor font** (`Ctrl+Shift+E`), pilih TTF dan/atau WOFF2 (OTF menyusul), pilih folder tujuan, lalu ekspor di latar dengan kemajuan di bilah status, tombol Batal, konfirmasi timpa, dan tulis aman lewat berkas sementara (`fontc 2.0.1` dan `ttf2woff2 0.14.1`).
+  - **Cek sebelum ekspor:** menghentikan ekspor bila `.notdef`/`space` belum ada (tombol Perbaiki membuat keduanya dalam satu undo), nama keluarga/gaya kosong, metrik memotong huruf, atau ada galat C1–C9, lengkap dengan tombol Tunjukkan/Perbaiki; memberi peringatan untuk glyph kosong, tanpa Unicode, atau kerning yatim.
+  - **Uji di Windows & Browser:** **Proyek › Uji di Windows** memasang font sementara per akun di `%LOCALAPPDATA%\Microsoft\Windows\Fonts` dan `HKCU` (berakhiran `" Uji"`/`" Test"`) dan mencopotnya otomatis saat aplikasi ditutup atau dibuka ulang; **Proyek › Uji di browser** membuka halaman pratinjau lokal offline berisi pangram ID/EN, `A–Z`, `a–z`, `0–9`, ukuran bertingkat, dan kotak ketik.
+- Tombol ruang kerja di bilah atas, status simpan, cari, pengaturan, bantuan, aksi kontur kontekstual (Titik halus, Titik sudut, Luruskan, Tutup kontur), filter kategori dock Glyph (`A`, `a`, `12`, `?!`, kotak `⋯` dalam satu baris dengan tooltip jumlah terisi), tombol aksi di dock (Kontur, Huruf acuan, Komponen, Spasi, Ubah bentuk, Titik, Glyph terpilih, Tempel), serta tombol tutup dialog dan tab memakai ikon gambar yang konsisten (minimal 28x28) dengan tooltip, pintasan, nama aksesibilitas, dan alasan nonaktif. Alat Perbesar (Z) dan Perkecil (Shift+Z) mendukung klik, seret kotak, balik sementara dengan Alt, dan langkah zoom tetap (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`, `Ctrl+Alt+0`, `Ctrl+1/2/3`).
+- Menu Jendela menampilkan atau menyembunyikan tiap panel dan mengatur ulang tata letak. Tab menyembunyikan panel samping di layar kecil. Daftar tab, tampilan panel, tab grup, grup yang diciutkan dan lebar panel disimpan per pengguna di pengaturan aplikasi, tidak di UFO.
+- Huruf panduan dibaca saat runtime dari Segoe UI atau Arial di Windows. Berkas font sistem tidak dibundel atau disalin ke proyek.
+
+## Jalankan lokal
+
+Dari folder app:
+
+```powershell
+$env:PATH = 'C:\vektora-tools\mingw64\bin;' + $env:PATH
+cargo run --release --locked --offline -p font-editor-app
+```
+
+Berkas aplikasi: `target/x86_64-pc-windows-gnu/release/aksera.exe`. Perubahan PATH hanya untuk shell tersebut. Komputer baru membutuhkan Rust, GNU linker dan dependensi yang sudah diunduh. Berkas aplikasi siap pakai tersedia di GitHub Releases.
+
+Pengaturan, latihan dan pemulihan ada di `%APPDATA%/Aksera` (`%LOCALAPPDATA%/Aksera` bila `APPDATA` kosong), terpisah dari UFO. Bila keduanya kosong, editor menampilkan galat dan tidak menulis berkas tersebut. Uji terisolasi dapat memakai `--zztest-data` dengan nama folder berawalan ZZTest; jalur relatif diletakkan di bawah folder dasar yang sama, bukan folder kerja. Opsi diagnosis hanya ada pada debug atau fitur qa.
+
+## Pengujian dan batasan
+
+Jalankan `cargo test --workspace --locked --offline`, build debug dan release. Uji pustaka compiler: `cargo test -p font-editor-io --features fontc-probe --test fontc_probe --locked --offline`. Masukan tepat tiga glyph dikompilasi ke TTF dan diperiksa, termasuk .notdef yang dibuat compiler.
+
+Tata letak ditargetkan untuk ukuran minimum 1366x768. Screenshot dan laporan uji disimpan di luar repo ini.
+
+Kontur quadratic di berkas UFO ditolak; kurva quadratic dari TTF/OTF yang dibuka dikonversi ke kubik. Identifier titik dan metadata titik pada kontur yang diedit belum dijamin utuh. Ganti nama massal menolak proyek berisi kode fitur agar kode itu tidak rusak. Pemulihan menjaga data proyek dan draf Info font, tetapi tidak memulihkan riwayat undo. Ekspor OTF, versi macOS, dan tanda tangan kode belum tersedia.
+
+## Dependensi
+
+Dialog Windows: rfd 0.18.0, MIT. Compiler font: fontc 2.0.1, MIT/Apache-2.0. WOFF2: ttf2woff2 0.14.1. Pembaca SVG: usvg 0.45.1, Apache-2.0/MIT. Ikon: egui-phosphor 0.15.0, MIT/Apache-2.0. Pembaca font: skrifa 0.49.0 dan read-fonts, MIT/Apache-2.0. Versi tepat ada di Cargo.lock. Crate core dan IO tidak bergantung pada GUI. Font uji di `tests/fixtures/ofl` adalah Source Sans 3 berlisensi SIL Open Font License (lihat `OFL.txt`).
+
+## Lisensi
+
+Aksera dirilis dengan Lisensi MIT. Lihat `LICENSE`.
+
+Perpindahan Mudah/Pro mempertahankan posisi grup panel; ruang tab lanjutan tetap dicadangkan saat tab disembunyikan di Mudah.
+
+## Versi 0.2.3
+
+Nama aplikasi menjadi Aksera dengan monogram Ak sementara. Menu utama tetap teks; ruang kerja, status simpan, Cari, Pengaturan dan Bantuan memakai ikon. Empat aksi titik/kontur menggunakan ikon geometri berbeda, nama aksesibilitas dan alasan ketika nonaktif.
+
+Pengaturan (Ctrl+,) memuat Umum, Tampilan, Menyimpan, Kanvas dan Pintasan; perubahan langsung disimpan dan tiap bagian bisa dikembalikan. Bahasa, tema, ukuran antarmuka, pembukaan awal, snap kisi, font panduan Windows dan ukuran titik bisa diatur. Pintasan dapat diubah di Pro dengan peringatan bentrok; di Mudah hanya dibaca. Simpan otomatis menyimpan proyek terbuka dan membatasi jumlah cadangan aplikasi; pemulihan crash tetap terpisah.
+
+Data aplikasi lama dipindahkan ke folder Aksera. Bila penggantian nama gagal, salinan bertahap dibuat dan sumber dipertahankan. Pengaturan rusak dicadangkan sebelum memakai nilai awal. UFO tidak dimigrasikan. Pengujian memakai folder berpenanda melalui `--zztest-data`.
+
+Z memperbesar, Shift+Z memperkecil; Alt membalik arah, seret kotak memperbesar area. Ctrl+=/Ctrl+- mengubah zoom kanvas, Ctrl+0 menyesuaikan, Ctrl+Alt+0 ukuran sebenarnya. Ctrl+1 membuka Gambar dan Ctrl+3 Info font; Ctrl+2 disediakan untuk ruang kerja Spasi mendatang. Alat Ukur, cermin langsung, overlay overshoot, AI dan ekspor belum termasuk versi ini.
+
+Penutup dialog, panel dan tab memakai garis silang yang sama, nama aksesibilitas sesuai bahasa dan target minimal 28 poin. Tutup kontur tetap memakai ikon kontur; Batal dan penghapusan komponen mempertahankan maknanya.

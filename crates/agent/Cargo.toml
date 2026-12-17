@@ -1,0 +1,15 @@
+[package]
+name = "font-editor-agent"
+version = "0.6.3"
+edition = "2024"
+publish = false
+
+[dependencies]
+font-editor-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+png = "=0.18.1"
+base64 = "=0.23.1"
+ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+keyring = "=4.2.0"

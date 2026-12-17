@@ -2,7 +2,9 @@
 
 # Aksera 0.6.4
 
-Offline Windows font project editor, built with Rust and egui. Switch between English and Indonesian in View > Language without restarting. On first launch the interface follows the Windows display language, using English for languages other than Indonesian.
+Offline Windows font project editor, built with Rust and egui.
+
+Website: https://finarfin12.github.io/aksera/ Switch between English and Indonesian in View > Language without restarting. On first launch the interface follows the Windows display language, using English for languages other than Indonesian.
 
 ## Download
 

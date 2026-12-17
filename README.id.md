@@ -2,7 +2,9 @@
 
 # Aksera 0.6.4
 
-Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui. Bahasa Indonesia dan Inggris bisa diganti lewat Tampilan > Bahasa tanpa restart. Saat pertama dibuka, bahasa mengikuti Windows; bahasa selain Indonesia memakai Inggris.
+Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui.
+
+Situs web: https://finarfin12.github.io/aksera/ Bahasa Indonesia dan Inggris bisa diganti lewat Tampilan > Bahasa tanpa restart. Saat pertama dibuka, bahasa mengikuti Windows; bahasa selain Indonesia memakai Inggris.
 
 ## Unduh
 

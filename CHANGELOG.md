@@ -1,3 +1,7 @@
+# 0.6.5, 2026-12-17
+
+- **Automatic Update Checker (`crates/app/src/updater.rs`, `crates/app/src/update_ui.rs`):** added **Settings > Updates** (and `Ctrl+K` **Check for updates** command) using `ureq 3.6.0`, `sha2 0.11.3`, and `semver 1.0.28` with zero telemetry, disabled startup auto-check by default (`Preferences.auto_check_update`), 3-second startup check with status bar notice when enabled, strict GitHub release URL/redirect/size (200 MB) and `SHA256SUMS.txt` verification via `%TEMP%` staging before moving to Downloads, save prompt + installer launch for installed builds (`unins000.exe`), and Explorer reveal + extract guidance for portable builds.
+
 # 0.6.4, 2026-12-17
 
 - **Windows Installer & Portable Release Packaging (`packaging/`):** added `packaging/build-release.ps1` to test, build `--release --locked --offline`, verify third-party licenses, package the 8-file `Aksera_0.6.4_x64-portable.zip`, compile the per-account Inno Setup installer `Aksera_0.6.4_x64-setup.exe` (`packaging/aksera.iss` with English and `packaging/Indonesian.isl`), and emit `SHA256SUMS.txt` into `target/dist/`.

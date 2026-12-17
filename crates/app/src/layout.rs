@@ -379,6 +379,15 @@ impl EditorApp {
                     self.import_ui.font.show_not_included_popup = true;
                 }
             }
+            if let Some(ver) = self.update.banner_version.clone() {
+                ui.separator();
+                let msg = text::get("UPDATE_AVAILABLE_TITLE").replace("{ver}", &ver);
+                ui.label(egui::RichText::new(msg).size(12.0));
+                if ui.small_button(text::get("UPDATE_STATUS_VIEW")).clicked() {
+                    self.stage.preferences_open = true;
+                    self.stage.preferences_section = 6;
+                }
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.monospace(if self.stage.settings.pro { text::PRO() } else { text::EASY() });
                 if self.stage.tab == 0 {

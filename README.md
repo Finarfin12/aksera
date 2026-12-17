@@ -31,6 +31,12 @@ The executables are not code-signed yet, so Windows SmartScreen may show a warni
 
 Open **Windows Settings > Apps > Installed apps**, select **Aksera**, and choose **Uninstall**. The uninstaller removes any leftover temporary test fonts (`aksera.exe --uninstall-cleanup`) and asks whether to also delete Aksera settings, history, and saved API keys (`%APPDATA%\Aksera` and Windows Credential Manager entries). User font project folders are never touched.
 
+## Updates
+
+- Open **Settings > Updates** (or press `Ctrl+K` and run **Check for updates**) to check for a newer stable release on GitHub.
+- **Privacy:** automatic startup checking is off by default (`Check automatically on startup`). When you check manually or enable startup checking, Aksera sends a single unauthenticated request to the public GitHub Releases API (`Finarfin12/aksera`) with no cookies, user IDs, or telemetry.
+- **Verification and install:** downloads are restricted to official `Finarfin12/aksera` release URLs (HTTPS only, max 5 redirects, max 200 MB) and verified against `SHA256SUMS.txt` in a temporary folder before moving to your Downloads folder. Installed builds prompt to save unsaved work, launch the installer, and close Aksera. Portable builds highlight the downloaded ZIP in Explorer so you can extract it to a new folder while keeping your settings and API keys.
+
 ## Workflow
 
 - Create a project or open a UFO folder through the native Windows dialog. Edit glyphs, then save through Project. Saves stage and read back the project before replacing the destination; an external edit is rejected. Crash journals restore the preceding complete project. A separate recovery copy updates after 60 seconds of unsaved work.

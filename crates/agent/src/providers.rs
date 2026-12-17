@@ -286,7 +286,7 @@ pub fn redact_secret(text: &str, secret: &str) -> String {
 }
 
 #[allow(deprecated)]
-fn ensure_rustls_provider() {
+pub fn ensure_rustls_provider() {
     static INIT: OnceLock<()> = OnceLock::new();
     INIT.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

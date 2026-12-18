@@ -1919,3 +1919,84 @@ fn t226_open_failure_shows_error_and_woff_gets_explanation() {
     text::set_english(false);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- 0.6.8: istilah "proyek" menggantikan UFO (T-228, T-229) ----
+
+/// True bila `s` memuat kata UFO sebagai istilah (akhiran `.ufo` pada nama folder dikecualikan).
+fn zz_mentions_ufo(s: &str) -> bool {
+    s.to_lowercase().replace(".ufo", "").contains("ufo")
+}
+
+#[test]
+fn t228_no_ufo_term_in_any_user_visible_string_en_and_id() {
+    let mut bad: Vec<String> = Vec::new();
+    for (lang, ui, io) in [
+        ("en", include_str!("../../../strings/en/ui.json"), include_str!("../../../strings/en/io.rs")),
+        ("id", include_str!("../../../strings/id/ui.json"), include_str!("../../../strings/id/io.rs")),
+    ] {
+        let map: std::collections::BTreeMap<String, String> = serde_json::from_str(ui).unwrap();
+        for (k, v) in &map {
+            if zz_mentions_ufo(v) {
+                bad.push(format!("{lang}/ui.json {k}: {v}"));
+            }
+        }
+        for line in io.lines().filter(|l| zz_mentions_ufo(l)) {
+            bad.push(format!("{lang}/io.rs: {line}"));
+        }
+    }
+    // pesan galat di lapisan io dan agent: tidak boleh ada UFO di literal non-komentar sebelum bagian tes
+    for (name, src) in [
+        ("io/font_import.rs", include_str!("../../io/src/font_import.rs")),
+        ("agent/lib.rs", include_str!("../../agent/src/lib.rs")),
+    ] {
+        let head = src.split("#[cfg(test)]").next().unwrap();
+        for line in head.lines().filter(|l| l.contains('"') && !l.trim_start().starts_with("//")) {
+            if zz_mentions_ufo(line.split("//").next().unwrap_or(line)) {
+                bad.push(format!("{name}: {line}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "UFO term still visible:\n{}", bad.join("\n"));
+    // kunci baru ada di kedua bahasa dan judul dialog sesuai isinya
+    for key in ["DIALOG_PICK_FONT", "DIALOG_PICK_SVG", "FILTER_PROJECT"] {
+        let [en, id] = zz_either(key);
+        assert!(en != "?" && id != "?" && !en.is_empty() && !id.is_empty(), "{key}");
+    }
+    let [fen, fid] = zz_either("DIALOG_PICK_FONT");
+    let [sen, sid] = zz_either("DIALOG_PICK_SVG");
+    assert_eq!((fen.as_str(), fid.as_str()), ("Choose a font file", "Pilih berkas font"));
+    assert_eq!((sen.as_str(), sid.as_str()), ("Choose an SVG file", "Pilih berkas SVG"));
+    let imp = include_str!("import_ui.rs");
+    assert!(imp.contains("DIALOG_PICK_FONT()") && imp.contains("DIALOG_PICK_SVG()"));
+    assert!(!imp.contains("DIALOG_OPEN"), "file pickers must not reuse the project dialog title");
+    let st = include_str!("stage2.rs");
+    assert!(st.contains("add_filter(text::FILTER_PROJECT(),&[\"ufo\"])") && st.contains("set_extension(\"ufo\")"));
+    text::set_english(false);
+}
+
+#[test]
+fn t229_legacy_ufo_project_roundtrip_and_save_as_keep_ufo_suffix() {
+    let base = zz_base("t229");
+    let a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let p = a.path.clone();
+    let before = zz_glif(&p);
+    let (d, g) = Document::open(std::path::Path::new(&p)).unwrap();
+    let mut b = EditorApp::default();
+    b.document = d;
+    b.glyph = g;
+    b.path = p.clone();
+    b.stage.info.family = "ZZTest".into();
+    b.stage.info.style = "Regular".into();
+    b.save_all().unwrap();
+    assert_eq!(zz_glif(&p), before, "open then save keeps the content");
+    let (d2, _g2) = Document::open(std::path::Path::new(&p)).unwrap();
+    drop(d2);
+    // Simpan sebagai: folder baru tetap berakhiran .ufo dan isinya sama
+    let q = base.join("Q.ufo");
+    b.path = q.to_string_lossy().into_owned();
+    b.save_all().unwrap();
+    assert!(q.is_dir() && q.extension().unwrap() == "ufo");
+    assert_eq!(zz_glif(&q.to_string_lossy()), before);
+    assert_eq!(zz_glif(&p), before, "original project untouched");
+    let _ = std::fs::remove_dir_all(&base);
+}

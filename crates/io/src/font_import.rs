@@ -498,9 +498,9 @@ where
     if let Err(e) = norad_font.save(&tmp_ufo) {
         let _ = std::fs::remove_dir_all(&tmp_ufo);
         return Err(if en {
-            format!("Failed to save UFO project: {e}")
+            format!("Failed to save project: {e}")
         } else {
-            format!("Gagal menyimpan proyek UFO: {e}")
+            format!("Gagal menyimpan proyek: {e}")
         });
     }
 
@@ -525,9 +525,9 @@ where
     std::fs::rename(&tmp_ufo, dest_ufo).map_err(|e| {
         let _ = std::fs::remove_dir_all(&tmp_ufo);
         if en {
-            format!("Failed to finalize UFO folder: {e}")
+            format!("Failed to finalize project folder: {e}")
         } else {
-            format!("Gagal memindahkan folder UFO: {e}")
+            format!("Gagal memindahkan folder proyek: {e}")
         }
     })?;
 

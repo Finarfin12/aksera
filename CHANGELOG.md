@@ -1,3 +1,9 @@
+# 0.6.8, 2026-12-18
+
+- **The word "UFO" is gone from everything you read in the app:** menus, dialog titles, help, status messages and error messages now say "project" ("proyek" in Indonesian) in English and Indonesian (`strings/en|id/ui.json`, `strings/en|id/io.rs`, `crates/io/src/font_import.rs`, `crates/agent/src/lib.rs`). The project folder still ends in `.ufo` and the save format is unchanged, so old projects open and save exactly as before.
+- **The file pickers have their own titles:** Open font says "Choose a font file" and Import SVG says "Choose an SVG file" (new keys `DIALOG_PICK_FONT`, `DIALOG_PICK_SVG`), no longer the project title. The Save as filter is named "Aksera project" / "Proyek Aksera" (`FILTER_PROJECT`).
+- **Tests:** T-228 scans every English and Indonesian string for the word, T-229 checks that a legacy `.ufo` project opens, saves and Saves as with the same content and suffix. Plan 5g and PRD AC-68-1..3.
+
 # 0.6.7, 2026-12-18
 
 - **Open font and Import SVG show exactly one dialog (`crates/app/src/import_ui.rs`):** both commands opened the project folder picker first and the file picker second, and cancelling the first left an empty import window. They now call the file picker directly; cancelling changes nothing. The font picker offers only TTF, OTF, TTC and OTC (WOFF dropped onto the window still gets its explanation). A second Open font while an import is running is ignored.

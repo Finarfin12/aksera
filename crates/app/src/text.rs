@@ -185,6 +185,9 @@ pub fn CANNOT_SAVE_TOUR()->&'static str{get("CANNOT_SAVE_TOUR")}
 pub fn NEW_PROJECT()->&'static str{get("NEW_PROJECT")}
 pub fn DIALOG_OPEN()->&'static str{get("DIALOG_OPEN")}
 pub fn DIALOG_SAVE()->&'static str{get("DIALOG_SAVE")}
+pub fn DIALOG_PICK_FONT()->&'static str{get("DIALOG_PICK_FONT")}
+pub fn DIALOG_PICK_SVG()->&'static str{get("DIALOG_PICK_SVG")}
+pub fn FILTER_PROJECT()->&'static str{get("FILTER_PROJECT")}
 pub fn TRANSACTION_ERROR()->&'static str{get("TRANSACTION_ERROR")}
 #[cfg(test)]mod tests{use super::*;#[test]fn t78_keys_match(){let id=dictionary(false);let en=dictionary(true);assert_eq!(id.keys().collect::<Vec<_>>(),en.keys().collect::<Vec<_>>());assert!(id.values().chain(en.values()).all(|s|!s.is_empty()));}}pub fn in_language(key:&str,en:bool)->&'static str{dictionary(en).get(key).map(String::as_str).unwrap_or("?")}
 pub fn translated(message:&str,en:bool)->String{for(key,value)in dictionary(!en){if value==message{return dictionary(en).get(key).unwrap().clone();}}message.to_string()}

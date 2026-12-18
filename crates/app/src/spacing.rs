@@ -29,6 +29,21 @@ pub enum SpacingDrag {
     Pan { start_x: f32, start_pan: f32 },
 }
 
+pub const SAMPLE_TEXT: &str = "The quick brown fox jumps over the lazy dog.";
+
+/// Smallest drawn size of the Preview strip, in pixels.
+pub const PREVIEW_MIN_PX: f32 = 16.0;
+
+/// Pixel size at which `total_units` font units fit `avail` pixels.
+/// Never larger than `base`, never smaller than `PREVIEW_MIN_PX`.
+pub fn preview_fit_px(base: f32, total_units: f32, upm: f32, avail: f32) -> f32 {
+    if total_units <= 0.0 {
+        return base;
+    }
+    let fit = avail * upm.max(1.0) / total_units;
+    base.min(fit).max(PREVIEW_MIN_PX).min(base)
+}
+
 pub struct SpacingState {
     pub text: String,
     pub custom_text: String,
@@ -66,8 +81,8 @@ pub struct SpacingState {
 impl Default for SpacingState {
     fn default() -> Self {
         Self {
-            text: "AVATAR Tokyo nonono".into(),
-            custom_text: "HOHOHOH nonono AVATAR".into(),
+            text: SAMPLE_TEXT.into(),
+            custom_text: SAMPLE_TEXT.into(),
             preview_same: true,
             size: 160.0,
             show_numbers: true,
@@ -399,46 +414,72 @@ impl EditorApp {
 
         let text_str = if self.spacing.preview_same { self.spacing.text.clone() } else { self.spacing.custom_text.clone() };
         let upm = self.document.upm() as f32;
-        let px_size = (rect.height() * 0.62).clamp(24.0, 96.0);
+        let base_px = (rect.height() * 0.62).clamp(24.0, 96.0);
+        let chars: Vec<char> = text_str.chars().collect();
+        // Total advance in font units with the same rules as the drawing loop below.
+        let mut total_units = 0.0f32;
+        // One lookup per distinct character (name, base advance, outline), not per position.
+        type Seen = (Option<String>, f32, bool, Vec<(Point, Point)>);
+        let mut seen: std::collections::HashMap<char, Seen> = std::collections::HashMap::new();
+        for &ch in &chars {
+            if seen.contains_key(&ch) {
+                continue;
+            }
+            let mut entry: Seen = (None, upm * 0.5, false, Vec::new());
+            if let Some(name) = self.document.find_char(ch) {
+                if let Some(g) = self.get_named_glyph_model(&name) {
+                    let has_shape = g.node_count() > 0 || !g.components.is_empty();
+                    let adv = if has_shape || ch == ' ' { g.width as f32 } else { upm * 0.5 };
+                    let segs = if has_shape {
+                        let resolved = self.resolved_model(&name).unwrap_or_else(|| g.clone());
+                        self.cached_segments(&name, &resolved)
+                    } else {
+                        Vec::new()
+                    };
+                    entry = (Some(name), adv, has_shape, segs);
+                }
+            }
+            seen.insert(ch, entry);
+        }
+        // Advance of each position with the same rules for measuring and drawing.
+        let mut advances: Vec<f32> = Vec::with_capacity(chars.len());
+        for (i, ch) in chars.iter().enumerate() {
+            let (name, base, _, _) = &seen[ch];
+            let mut adv = *base;
+            if let (Some(name), true, Some(next_ch)) = (name, self.spacing.kerning_enabled, chars.get(i + 1)) {
+                if let Some((Some(next_name), ..)) = seen.get(next_ch) {
+                    adv += self.spacing.kern_model.resolve(name, next_name).value as f32;
+                }
+            }
+            total_units += adv;
+            advances.push(adv);
+        }
+        let px_size = preview_fit_px(base_px, total_units, upm, rect.width() - 24.0);
         let scale = px_size / upm.max(1.0);
         let baseline_y = rect.bottom() - rect.height() * 0.24;
         let fallback_font = egui::FontId::proportional((px_size * 0.95).clamp(16.0, 92.0));
         let fallback_y = baseline_y + px_size * 0.18;
         let mut x = rect.left() + 14.0;
         let ink = ui.visuals().text_color();
-        let chars: Vec<char> = text_str.chars().collect();
         for (i, &ch) in chars.iter().enumerate() {
             if x > rect.right() - 10.0 {
                 break;
             }
-            let gname = self.document.find_char(ch);
-            if let Some(name) = gname {
-                if let Some(g) = self.get_named_glyph_model(&name) {
-                    let has_shape = g.node_count() > 0 || !g.components.is_empty();
-                    let mut adv = if has_shape || ch == ' ' { g.width as f32 } else { upm * 0.5 };
-                    if has_shape {
-                        let resolved = self.resolved_model(&name).unwrap_or_else(|| g.clone());
-                        let segs = self.cached_segments(&name, &resolved);
-                        for (a, b) in segs {
-                            p.line_segment(
-                                [Pos2::new(x + a.x as f32 * scale, baseline_y - a.y as f32 * scale), Pos2::new(x + b.x as f32 * scale, baseline_y - b.y as f32 * scale)],
-                                Stroke::new(1.5, ink),
-                            );
-                        }
-                    } else if !ch.is_whitespace() {
-                        let w = upm * 0.5 * scale;
-                        draw_preview_fallback(ui.ctx(), &p, ch, x, w, fallback_y, &fallback_font, muted);
+            let (name, _, has_shape, segs) = &seen[&ch];
+            if name.is_some() {
+                if *has_shape {
+                    for (a, b) in segs {
+                        p.line_segment(
+                            [Pos2::new(x + a.x as f32 * scale, baseline_y - a.y as f32 * scale), Pos2::new(x + b.x as f32 * scale, baseline_y - b.y as f32 * scale)],
+                            Stroke::new(1.5, ink),
+                        );
                     }
-                    if self.spacing.kerning_enabled {
-                        if let Some(next_ch) = chars.get(i + 1) {
-                            if let Some(next_name) = self.document.find_char(*next_ch) {
-                                adv += self.spacing.kern_model.resolve(&name, &next_name).value as f32;
-                            }
-                        }
-                    }
-                    x += adv * scale;
-                    continue;
+                } else if !ch.is_whitespace() {
+                    let w = upm * 0.5 * scale;
+                    draw_preview_fallback(ui.ctx(), &p, ch, x, w, fallback_y, &fallback_font, muted);
                 }
+                x += advances[i] * scale;
+                continue;
             }
             let w = upm * 0.5 * scale;
             if !ch.is_whitespace() {

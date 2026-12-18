@@ -1,3 +1,10 @@
+# 0.6.6, 2026-12-18
+
+- **AI panel explains itself and has one switch per feature (`crates/agent/src/providers.rs`, `crates/app/src/ai_ui.rs`):** Settings › AI now says what the in-app engine is for, what each mode means, and lists five features (AI plan, Ask Tutor, Spacing feedback, Explain finding, Guess letters from photo), each with a description, where to open it, what it sends, and its own saved switch (`AiConfig.features`, all on for old `ai-providers.json`; the engine still starts Off).
+- **A turned-off feature never sends a request (`ai_feature_blocker` / `ai_feature_gate`):** all five senders and their buttons use one check (feature off, engine off or external only, engine not ready, no image support, session token limit). The token limit now applies to every feature, a second request while one runs is refused, Spacing feedback and Guess letters from photo are refused in CLI mode (no image path), and Guess letters from photo now follows the selected engine mode.
+- **Sample text:** the Spacing preview starts with `The quick brown fox jumps over the lazy dog.` (old `AVATAR Tokyo nonono` stays in the sample menu) and the Preview strip shrinks the text, never below 16 px, so the whole sentence is visible.
+- **Docs:** PRD AC-66-1..6, architecture section 14, plan 5e, tests T-209..T-218.
+
 # 0.6.5, 2026-12-17
 
 - **Automatic Update Checker (`crates/app/src/updater.rs`, `crates/app/src/update_ui.rs`):** added **Settings > Updates** (and `Ctrl+K` **Check for updates** command) using `ureq 3.6.0`, `sha2 0.11.3`, and `semver 1.0.28` with zero telemetry, disabled startup auto-check by default (`Preferences.auto_check_update`), 3-second startup check with status bar notice when enabled, strict GitHub release URL/redirect/size (200 MB) and `SHA256SUMS.txt` verification via `%TEMP%` staging before moving to Downloads, save prompt + installer launch for installed builds (`unins000.exe`), and Explorer reveal + extract guidance for portable builds.

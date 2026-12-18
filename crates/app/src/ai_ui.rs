@@ -2,7 +2,7 @@ use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::keyring_store;
 use font_editor_agent::providers::{
-    AiConfig, AiEngineMode, AiPlan, ApiFormat, CachedProviderModels, CliDetection, ModelInfo,
+    AiConfig, AiEngineMode, AiFeature, AiPlan, ApiFormat, CachedProviderModels, CliDetection, ModelInfo,
     ModelsCache, PresetsFile, UserCli, UserProvider, build_plan_system_prompt, detect_clis,
     fetch_models, now_unix_secs, parse_ai_plan, run_cli_prompt, send_byok_prompt,
 };
@@ -221,6 +221,46 @@ impl EditorApp {
         }
     }
 
+    /// Why `f` cannot send a request right now. None means it may run.
+    /// Order: feature off, engine off or external only, engine not ready, no vision, token limit.
+    pub fn ai_feature_blocker(&self, f: AiFeature) -> Option<String> {
+        if !self.ai.config.features.is_on(f) {
+            return Some(text::get("AI_FEATURE_OFF").to_string());
+        }
+        if matches!(self.ai.config.mode, AiEngineMode::Off | AiEngineMode::Mcp) {
+            return Some(text::get("AI_INAPP_OFF").to_string());
+        }
+        if !self.ai_is_inapp_ready() {
+            return Some(text::get("AI_TEST_FIRST").to_string());
+        }
+        if f.needs_vision() && !self.ai_selected_model_supports_vision() {
+            return Some(text::get("AI_NO_VISION").to_string());
+        }
+        if self.ai.config.session_token_limit > 0
+            && self.ai.tokens_used_session >= self.ai.config.session_token_limit
+        {
+            return Some(text::get("AI_TOKEN_LIMIT_REACHED").to_string());
+        }
+        None
+    }
+
+    /// True while an in-app AI request is running on the shared answer channel.
+    pub fn ai_request_running(&self) -> bool {
+        self.ai.plan_busy
+            || self.ai.tutor_busy
+            || self.ai.critique_busy
+            || self.ai.explain_busy
+            || self.ai.test_busy
+            || self.photo.free_ai_busy
+    }
+
+    /// Blocker plus the busy check. Every sender calls this before it changes any state.
+    pub fn ai_feature_gate(&self, f: AiFeature) -> Option<String> {
+        self.ai_feature_blocker(f).or_else(|| {
+            self.ai_request_running().then(|| text::get("AI_BUSY").to_string())
+        })
+    }
+
     pub fn ai_selected_model_supports_vision(&self) -> bool {
         match self.ai.config.mode {
             AiEngineMode::Byok => {
@@ -234,7 +274,7 @@ impl EditorApp {
                     .find(|m| m.id == p.selected_model)
                     .is_some_and(|m| m.supports_vision)
             }
-            AiEngineMode::Cli => true,
+            // The command-line path has no image input.
             _ => false,
         }
     }
@@ -457,6 +497,7 @@ impl EditorApp {
 
         ui.separator();
         ui.strong(text::get("AI_ENGINE"));
+        ui.small(text::get("AI_ENGINE_HELP"));
         let mut mode = self.ai.config.mode;
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut mode, AiEngineMode::Off, text::get("AI_MODE_OFF"));
@@ -468,6 +509,12 @@ impl EditorApp {
             self.ai.config.mode = mode;
             self.ai_save_config();
         }
+        ui.small(text::get(match self.ai.config.mode {
+            AiEngineMode::Off => "AI_MODE_OFF_HELP",
+            AiEngineMode::Byok => "AI_MODE_BYOK_HELP",
+            AiEngineMode::Cli => "AI_MODE_CLI_HELP",
+            AiEngineMode::Mcp => "AI_MODE_MCP_HELP",
+        }));
 
         ui.horizontal(|ui| {
             ui.label(text::get("AI_TOKEN_LIMIT"));
@@ -805,6 +852,37 @@ impl EditorApp {
                 }
             }
         }
+        self.ai_features_ui(ui);
+    }
+
+    fn ai_features_ui(&mut self, ui: &mut egui::Ui) {
+        ui.separator();
+        ui.strong(text::get("AI_FEATURES"));
+        let status = match self.ai.config.mode {
+            AiEngineMode::Off => Some("AI_FEATURES_STATUS_OFF"),
+            AiEngineMode::Mcp => Some("AI_FEATURES_STATUS_MCP"),
+            _ if !self.ai_is_inapp_ready() => Some("AI_FEATURES_STATUS_NOT_READY"),
+            _ => None,
+        };
+        if let Some(key) = status {
+            ui.small(text::get(key));
+        }
+        for (f, name, desc, usage) in [
+            (AiFeature::Plan, "AI_FEAT_PLAN_NAME", "AI_FEAT_PLAN_DESC", "AI_FEAT_PLAN_USE"),
+            (AiFeature::Tutor, "AI_FEAT_TUTOR_NAME", "AI_FEAT_TUTOR_DESC", "AI_FEAT_TUTOR_USE"),
+            (AiFeature::SpacingFeedback, "AI_FEAT_SPACING_NAME", "AI_FEAT_SPACING_DESC", "AI_FEAT_SPACING_USE"),
+            (AiFeature::ExplainFinding, "AI_FEAT_EXPLAIN_NAME", "AI_FEAT_EXPLAIN_DESC", "AI_FEAT_EXPLAIN_USE"),
+            (AiFeature::PhotoGuess, "AI_FEAT_PHOTO_NAME", "AI_FEAT_PHOTO_DESC", "AI_FEAT_PHOTO_USE"),
+        ] {
+            ui.add_space(4.0);
+            let mut on = self.ai.config.features.is_on(f);
+            if ui.checkbox(&mut on, text::get(name)).changed() {
+                self.ai.config.features.set(f, on);
+                self.ai_save_config();
+            }
+            ui.label(egui::RichText::new(text::get(desc)).weak());
+            ui.label(egui::RichText::new(text::get(usage)).weak().small());
+        }
     }
 
     pub fn ai_permission_ui(&mut self, ctx: &egui::Context) {
@@ -949,10 +1027,8 @@ impl EditorApp {
     }
 
     pub fn request_plan_from_query(&mut self, prompt: String) {
-        if self.ai.config.session_token_limit > 0
-            && self.ai.tokens_used_session >= self.ai.config.session_token_limit
-        {
-            self.ai.plan_error = "Session token limit reached.".to_string();
+        if let Some(reason) = self.ai_feature_gate(AiFeature::Plan) {
+            self.ai.plan_error = reason;
             return;
         }
         let meta = self.font_meta();
@@ -993,7 +1069,7 @@ impl EditorApp {
                         Err(e) => Err(e),
                     }
                 }
-                _ => Err("In-app AI is off.".into()),
+                _ => Err(text::in_language("AI_INAPP_OFF", en).to_string()),
             };
             let _ = tx.send(BgTaskResult::PlanReady(res));
         });
@@ -1040,7 +1116,9 @@ impl EditorApp {
         if q.is_empty() {
             return;
         }
-        if !self.ai_is_inapp_ready() {
+        let tutor_blocker = self.ai_feature_blocker(AiFeature::Tutor);
+        let use_lessons = !self.ai.config.features.is_on(AiFeature::Tutor) || !self.ai_is_inapp_ready();
+        if use_lessons {
             // Offline fallback: search built-in lessons & UI glossary
             let ql = q.to_lowercase();
             let mut hits = Vec::new();
@@ -1070,6 +1148,10 @@ impl EditorApp {
             } else {
                 hits.join("\n\n")
             };
+            return;
+        }
+        if let Some(reason) = tutor_blocker.or_else(|| self.ai_request_running().then(|| text::get("AI_BUSY").to_string())) {
+            self.ai.tutor_answer = reason;
             return;
         }
 
@@ -1113,15 +1195,12 @@ impl EditorApp {
     }
 
     pub fn request_spacing_critique(&mut self) {
+        if let Some(reason) = self.ai_feature_gate(AiFeature::SpacingFeedback) {
+            self.ai.critique_open = true;
+            self.ai.critique_text = reason;
+            return;
+        }
         self.ai.critique_open = true;
-        if !self.ai_is_inapp_ready() {
-            self.ai.critique_text = text::get("AI_TEST_FIRST").to_string();
-            return;
-        }
-        if !self.ai_selected_model_supports_vision() {
-            self.ai.critique_text = text::get("AI_NO_VISION").to_string();
-            return;
-        }
         let policy = ExecutionPolicy {
             permission: PermissionLevel::ReadOnly,
             pro: self.stage.settings.pro,
@@ -1187,8 +1266,8 @@ impl EditorApp {
     }
 
     pub fn request_explain_finding(&mut self, glyph_name: &str, code: &str, count: usize, detail: &str) {
-        if !self.ai_is_inapp_ready() {
-            self.ai.explain_answer = text::get("AI_TEST_FIRST").to_string();
+        if let Some(reason) = self.ai_feature_gate(AiFeature::ExplainFinding) {
+            self.ai.explain_answer = reason;
             return;
         }
         self.ai.explain_notice_shown = true;

@@ -503,17 +503,11 @@ impl EditorApp {
     }
 
     pub fn free_photo_ai_blocker(&self) -> Option<String> {
-        if !self.ai_is_inapp_ready() {
-            return Some(text::get("FREE_PHOTO_AI_OFF").to_string());
-        }
-        if !self.ai_selected_model_supports_vision() {
-            return Some(text::get("AI_NO_VISION").to_string());
-        }
-        None
+        self.ai_feature_blocker(font_editor_agent::providers::AiFeature::PhotoGuess)
     }
 
     pub fn request_free_photo_ai_guess(&mut self) {
-        if let Some(reason) = self.free_photo_ai_blocker() {
+        if let Some(reason) = self.ai_feature_gate(font_editor_agent::providers::AiFeature::PhotoGuess) {
             self.photo.free_error = Some(reason);
             return;
         }
@@ -938,6 +932,7 @@ impl EditorApp {
                     if let Some(e) = &self.photo.free_error {
                         ui.colored_label(Color32::from_rgb(200, 50, 50), e);
                     }
+                    if self.ai.config.features.photo_guess {
                     ui.horizontal(|ui| {
                         let can_ai = blocker.is_none() && self.photo.free_extraction.is_some() && !self.photo.free_ai_busy;
                         if ui
@@ -950,6 +945,7 @@ impl EditorApp {
                             ui.label(reason);
                         }
                     });
+                    }
                     if let Some(ext) = &mut self.photo.free_extraction {
                         egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                             for cand in &mut ext.candidates {

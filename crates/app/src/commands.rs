@@ -42,7 +42,7 @@ impl EditorApp{
  "add_glyph"=>{self.stage.popup=Some("add");self.stage.error.clear();},"delete_glyph"=>self.stage.popup=Some("remove"),"accent"=>{self.stage.popup=Some("accent");self.stage.base=self.active_name.clone();self.stage.error.clear();},"rename"=>{self.stage.popup=Some("rename");self.stage.error.clear();},_=>{}}
  }
  pub fn command_overlays(&mut self,ctx:&egui::Context){
-  if self.stage.palette{let mut open=true;let ai_ready=self.ai_is_inapp_ready();egui::Window::new(text::SEARCH_COMMAND()).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,Vec2::new(0.,60.)).default_width(440.).show(ctx,|ui|{
+  if self.stage.palette{let mut open=true;let ai_ready=self.ai_is_inapp_ready()&&self.ai.config.features.plan;egui::Window::new(text::SEARCH_COMMAND()).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,Vec2::new(0.,60.)).default_width(440.).show(ctx,|ui|{
    if preferences::dialog_header(ui,text::SEARCH_COMMAND()){open=false;}
    let hint=if ai_ready{text::get("AI_ASK_PLAN")}else{text::SEARCH_COMMAND()};
    let response=ui.add(egui::TextEdit::singleline(&mut self.stage.query).desired_width(f32::INFINITY).hint_text(hint));if self.stage.query.is_empty(){response.request_focus();}let q=self.stage.query.to_lowercase();let mut clicked=None;let mut matched=0usize;for c in COMMANDS.iter().filter(|c|available(c,self.stage.settings.pro)){let id=text::in_language(c.key,false);let en=text::in_language(c.key,true);if q.is_empty()||id.to_lowercase().contains(&q)||en.to_lowercase().contains(&q){matched+=1;if ui.add_enabled(self.command_enabled(c.id),egui::Button::new(format!("{}   {}",plain(c.key),c.shortcut))).clicked(){clicked=Some(c.id);}}}

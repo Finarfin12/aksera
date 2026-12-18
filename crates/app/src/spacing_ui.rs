@@ -12,7 +12,7 @@ impl EditorApp {
                 self.spacing.typed_in_preview = true;
             }
             ui.menu_button(ico::CARET_DOWN, |ui| {
-                for preset in ["HOHOHOH", "nonono", "AVATAR", "0123456789", "AVATAR Tokyo nonono"] {
+                for preset in [crate::spacing::SAMPLE_TEXT, "AVATAR Tokyo nonono", "HOHOHOH", "nonono", "AVATAR", "0123456789"] {
                     if ui.button(preset).clicked() {
                         self.spacing.text = preset.into();
                         self.spacing.typed_in_preview = true;
@@ -27,8 +27,19 @@ impl EditorApp {
             ui.checkbox(&mut self.spacing.show_numbers, text::get("SPACE_NUMBERS"));
             ui.checkbox(&mut self.spacing.kerning_enabled, text::get("SPACE_KERNING"));
             ui.separator();
-            if ui.button(format!("{} {}", ico::SPARKLE, text::get("AI_CRITIQUE_BTN"))).clicked() {
-                self.request_spacing_critique();
+            if self.ai.config.features.spacing_feedback {
+                let blocker = self.ai_feature_blocker(font_editor_agent::providers::AiFeature::SpacingFeedback);
+                let btn = ui.add_enabled(
+                    blocker.is_none(),
+                    egui::Button::new(format!("{} {}", ico::SPARKLE, text::get("AI_CRITIQUE_BTN"))),
+                );
+                let btn = match &blocker {
+                    Some(reason) => btn.on_disabled_hover_text(reason),
+                    None => btn,
+                };
+                if btn.clicked() {
+                    self.request_spacing_critique();
+                }
             }
         });
     }

@@ -372,7 +372,7 @@ pub fn build_browser_test_html(
     };
     let type_label = if en { "Type here" } else { "Ketik di sini" };
     let pangram_id = "Warga desa fajar kini melihat gajah, zebra, qori, vas, xylofon, dan kuncup.";
-    let pangram_en = "The quick brown fox jumps over a lazy dog.";
+    let pangram_en = crate::spacing::SAMPLE_TEXT;
     let sizes_html = [14, 18, 24, 36, 48, 72]
         .iter()
         .map(|sz| {

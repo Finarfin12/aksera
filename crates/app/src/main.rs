@@ -161,13 +161,15 @@ impl EditorApp {
     }
     fn pen_can_close(&self,p:Pos2,rect:Rect)->bool {self.active_contour.is_some_and(|ci| {let c=&self.glyph.contours[ci];c.nodes.len()>=3&&self.screen(c.nodes[0].p,rect).distance(p)<12.0})}
     fn request(&mut self,op:Pending) {
-        if self.stage.tour_active&&matches!(op,Pending::New|Pending::Open|Pending::Save){self.fail(text::CANNOT_SAVE_TOUR());return;}
+        if self.stage.tour_active&&matches!(op,Pending::New|Pending::Open|Pending::Save){self.stage.next_path=None;self.fail(text::CANNOT_SAVE_TOUR());return;}
         if matches!(op,Pending::Open)&&self.stage.next_path.is_none()&&!self.native_dialog(false){return;}
         if matches!(op,Pending::Save)&&self.path.is_empty()&&self.stage.next_path.is_none()&&!self.native_dialog(true){return;}
         if matches!(op,Pending::Clear) {self.pending=Some(op);return;}
         let overwrite=matches!(op,Pending::Save)&&PathBuf::from(self.stage.next_path.as_deref().unwrap_or(&self.path).trim()).exists();
         if overwrite||(!matches!(op,Pending::Save)&&self.dirty()){self.pending=Some(op);}else{self.perform(op);}
     }
+    fn cancel_pending(&mut self){self.pending=None;self.stage.next_path=None;self.font_import_kept();}
+    fn confirm_pending(&mut self,op:Pending){self.perform(op);if matches!(op,Pending::Open){self.finish_font_open();}}
     fn perform(&mut self,op:Pending) {
         let previous_path=self.path.clone();
         if let Some(path)=self.stage.next_path.take(){self.path=path;}
@@ -548,7 +550,7 @@ impl eframe::App for EditorApp {
         self.poll_mcp_requests(&ctx);
         self.poll_ai_background(&ctx);
         self.poll_export_background(&ctx);
-        self.poll_import_background(&ctx);
+        self.poll_import_background(&ctx);self.apply_ready_font_import();
         self.poll_update_background(&ctx);
         self.auto_check_update_tick(&ctx);
         self.handle_dropped_files(&ctx);
@@ -558,7 +560,7 @@ impl eframe::App for EditorApp {
         self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
         #[cfg(any(debug_assertions,feature="qa"))]
         if !self.was_dragging && self.qa_path.is_some() {self.write_qa();}
-        if let Some(op)=self.pending {egui::Window::new(text::CONFIRM()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(&ctx,|ui| {ui.label(if matches!(op,Pending::Save){text::REPLACE()}else if matches!(op,Pending::Clear){text::CLEAR_CONFIRM()}else{text::DISCARD()});ui.horizontal(|ui|{if ui.button(text::YES()).clicked(){self.pending=None;if matches!(op,Pending::Quit){self.stage.info=stage2::Info::load(&self.document);self.stage.metadata_dirty=false;self.clear_recovery();self.saved=self.glyph.clone();for b in self.buffers.values_mut(){b.saved=b.glyph.clone();}ctx.send_viewport_cmd(egui::ViewportCommand::Close);}else{self.perform(op);}}if ui.button(text::CANCEL()).clicked(){self.pending=None;}});});}
+        if let Some(op)=self.pending {egui::Window::new(text::CONFIRM()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(&ctx,|ui| {ui.label(if matches!(op,Pending::Save){text::REPLACE()}else if matches!(op,Pending::Clear){text::CLEAR_CONFIRM()}else{text::DISCARD()});ui.horizontal(|ui|{if ui.button(text::YES()).clicked(){self.pending=None;if matches!(op,Pending::Quit){self.stage.info=stage2::Info::load(&self.document);self.stage.metadata_dirty=false;self.clear_recovery();self.saved=self.glyph.clone();for b in self.buffers.values_mut(){b.saved=b.glyph.clone();}ctx.send_viewport_cmd(egui::ViewportCommand::Close);}else{self.confirm_pending(op);}}if ui.button(text::CANCEL()).clicked(){self.cancel_pending();}});});}
     }
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.export_cleanup_on_exit();

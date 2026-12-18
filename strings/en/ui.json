@@ -542,6 +542,7 @@
   "OPEN_FONT_TITLE": "Open font",
   "HELP_OPEN_FONT": "Open a TTF, OTF, TTC, or OTC file as a new UFO project.",
   "FONT_OPENED_PROJECT": "Font opened as new project",
+  "FONT_IMPORT_KEPT": "Font project saved to {path}. Your current project is still open.",
   "SHOW_NOT_INCLUDED": "Show excluded items",
   "FONT_COLLECTION_PICK": "Choose one font from the collection",
   "FAMILY_LABEL": "Family",

@@ -18,3 +18,5 @@ pub const GASP_ORDER:&str="Rentang gasp harus berurutan.";
 pub const JOURNAL:&str="Catatan pemulihan tidak sah.";
 pub const PROJECT_LINK:&str="Tautan di dalam proyek tidak diperbolehkan.";
 pub const RENAME_FEATURES:&str="Ganti nama belum tersedia untuk proyek yang memiliki kode fitur.";
+pub const FOLDER_NOT_FOUND:&str="Folder proyek tidak ditemukan. Mungkin sudah dipindah atau dihapus.";
+pub const PROJECT_WORD:&str="proyek";

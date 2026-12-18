@@ -98,7 +98,8 @@ pub fn canonical(g:&Glyph)->Glyph {let mut g=g.clone();for c in &mut g.contours 
 impl Document {
     pub fn open(path:&Path)->Result<(Self,Glyph),String> {
         recover_transaction(path)?;
-        let font=Font::load(path).map_err(|e|format!("{}: {}: {}",text::LOAD(),path.display(),error_chain(&e)))?;
+        if let Some(message)=missing_folder(path){return Err(message);}
+        let font=Font::load(path).map_err(|e|format!("{}: {}: {}",text::LOAD(),path.display(),lib_error(&e,&[path],text::is_english())))?;
         let document=Self{disk:Some((path.to_path_buf(),fingerprint(path)?)),font,edited:Default::default()};
         document.validate()?;
         let model=document.model(&document.preferred_name().ok_or(text::MISSING())?)?;
@@ -155,14 +156,14 @@ impl Document {
         if fs::symlink_metadata(path).is_ok_and(|m|m.file_type().is_symlink()) {return Err(text::SYMLINK().into());}
         recover_transaction(path)?;
         // Only overwrite valid UFO folders. No unrelated folder can be replaced.
-        if path.exists() {Font::load(path).map_err(|e|format!("{}: {e}",text::LOAD()))?;}
+        if path.exists() {Font::load(path).map_err(|e|format!("{}: {}",text::LOAD(),lib_error(&e,&[path],text::is_english())))?;}
         self.validate()?;
         if let Some((loaded,hash))=&self.disk{if loaded==path&&path.exists()&&fingerprint(path)?!=*hash{return Err(text::DRIFT().into());}}
         let next=self.font.clone();
         let nonce=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let temporary=PathBuf::from(format!("{}.stage-{}-{nonce}",path.display(),std::process::id()));
         let backup=PathBuf::from(format!("{}.backup-{}-{nonce}",path.display(),std::process::id()));
-        if let Err(e)=next.save(&temporary) {let _=fs::remove_dir_all(&temporary);return Err(format!("{}: {e}",text::SAVE()));}
+        if let Err(e)=next.save(&temporary) {let _=fs::remove_dir_all(&temporary);return Err(format!("{}: {}",text::SAVE(),lib_error(&e,&[path,&temporary],text::is_english())));}
         let check=Font::load(&temporary);
         let valid=check.as_ref().is_ok_and(|font|self.edited.iter().all(|(name,g)|font.get_glyph(name).and_then(|g|decode(g).ok()).as_ref().map(canonical)==Some(canonical(g))));
         if !valid {let _=fs::remove_dir_all(&temporary);return Err(text::READBACK().into());}
@@ -201,23 +202,37 @@ impl Document {
 }
 
 mod project;
+#[cfg(test)] mod t231;
 // Recover only sibling paths recorded by this writer, never arbitrary paths.
 pub fn recover_transaction(path:&Path)->Result<(),String>{
  let journal=path.with_extension("ufo.transaction");if !journal.exists(){return Ok(());}
  let content=fs::read_to_string(&journal).map_err(|e|e.to_string())?;let paths:Vec<_>=content.lines().map(PathBuf::from).collect();
  if paths.len()!=2||paths.iter().any(|p|p.parent()!=path.parent())||!paths[0].to_string_lossy().starts_with(&format!("{}.stage-",path.display()))||!paths[1].to_string_lossy().starts_with(&format!("{}.backup-",path.display())){return Err(text::JOURNAL().into());}
  if !path.exists()&&paths[1].exists(){fs::rename(&paths[1],path).map_err(|e|e.to_string())?;}
- if !path.exists()&&paths[0].exists(){Font::load(&paths[0]).map_err(|e|e.to_string())?;fs::rename(&paths[0],path).map_err(|e|e.to_string())?;}
- if path.exists(){Font::load(path).map_err(|e|e.to_string())?;for p in &paths{if p.exists(){fs::remove_dir_all(p).map_err(|e|e.to_string())?;}}fs::remove_file(journal).map_err(|e|e.to_string())?;}Ok(())
+ if !path.exists()&&paths[0].exists(){Font::load(&paths[0]).map_err(|e|lib_error(&e,&[path,&paths[0],&paths[1]],text::is_english()))?;fs::rename(&paths[0],path).map_err(|e|e.to_string())?;}
+ if path.exists(){Font::load(path).map_err(|e|lib_error(&e,&[path,&paths[0],&paths[1]],text::is_english()))?;for p in &paths{if p.exists(){fs::remove_dir_all(p).map_err(|e|e.to_string())?;}}fs::remove_file(journal).map_err(|e|e.to_string())?;}Ok(())
 }
 #[cfg(feature="qa-fault")]
 fn fault_pause(path:&Path,phase:&str){
  if !path.file_name().is_some_and(|n|n.to_string_lossy().starts_with("ZZTest")){return;}
  if std::env::var("ZZTEST_SAVE_PAUSE").is_ok_and(|v|v==phase){let _=fs::write(path.with_extension("ufo.pause"),phase);std::thread::sleep(std::time::Duration::from_secs(90));}
 }
+pub fn lib_error(error:&dyn std::error::Error,protect:&[&Path],english:bool)->String{scrub_term(&error_chain(error),protect,english)}
+// Library messages name the on-disk format; we say "project" instead. Our own paths stay as they are.
+pub fn scrub_term(message:&str,protect:&[&Path],english:bool)->String{
+ let mut out=message.to_string();let mut keep:Vec<(String,String)>=Vec::new();
+ let mut sorted:Vec<String>=protect.iter().map(|p|p.display().to_string()).filter(|p|!p.is_empty()).collect();sorted.sort_by_key(|p|std::cmp::Reverse(p.len()));sorted.dedup();
+ for (i,p) in sorted.into_iter().enumerate(){let token=format!("\u{1}{i}\u{1}");if out.contains(&p){out=out.replace(&p,&token);}keep.push((token,p));}
+ let word=text::project_word(english);let lower=out.to_ascii_lowercase();let mut result=String::with_capacity(out.len());let mut at=0;
+ while let Some(found)=lower[at..].find("ufo"){let start=at+found;result.push_str(&out[at..start]);let mut end=start+3;if lower[end..].starts_with("lib2"){end+=4;}result.push_str(word);at=end;}
+ result.push_str(&out[at..]);
+ for (token,p) in keep{result=result.replace(&token,&p);}result
+}
+// A missing project folder gets its own message before any library is asked.
+pub fn missing_folder(path:&Path)->Option<String>{(!path.exists()&&fs::symlink_metadata(path).is_err()).then(||format!("{} {}",text::FOLDER_NOT_FOUND(),path.display()))}
 fn error_chain(error:&dyn std::error::Error)->String{let mut message=error.to_string();let mut source=error.source();while let Some(e)=source{message.push_str(": ");message.push_str(&e.to_string());source=e.source();}message}
 fn fingerprint(path:&Path)->Result<u64,String>{fn visit(p:&Path,h:&mut u64)->Result<(),String>{let metadata=fs::symlink_metadata(p).map_err(|e|e.to_string())?;if metadata.file_type().is_symlink(){return Err(text::PROJECT_LINK().into());}if metadata.is_dir(){let mut files:Vec<_>=fs::read_dir(p).map_err(|e|e.to_string())?.filter_map(Result::ok).map(|e|e.path()).collect();files.sort();for f in files{for b in f.file_name().unwrap().to_string_lossy().bytes(){*h=(*h^b as u64).wrapping_mul(1099511628211);}visit(&f,h)?;}}else{for b in fs::read(p).map_err(|e|e.to_string())?{*h=(*h^b as u64).wrapping_mul(1099511628211);}}Ok(())}let mut h=14695981039346656037;visit(path,&mut h)?;Ok(h)}
-pub fn compile_probe(path:&std::path::Path)->Result<Vec<u8>,String>{let input=fontc::Input::new(path).map_err(|e|e.to_string())?;let source=input.create_source(&fontc::SourceOptions::default()).map_err(|e|e.to_string())?;fontc::generate_font(source,fontc::Options::default()).map_err(|e|e.to_string())}
+pub fn compile_probe(path:&std::path::Path)->Result<Vec<u8>,String>{let en=text::is_english();let input=fontc::Input::new(path).map_err(|e|lib_error(&e,&[path],en))?;let source=input.create_source(&fontc::SourceOptions::default()).map_err(|e|lib_error(&e,&[path],en))?;fontc::generate_font(source,fontc::Options::default()).map_err(|e|lib_error(&e,&[path],en))}
 
 impl Document{pub fn inherit_disk_provenance(&mut self,other:&Self){self.disk=other.disk.clone();}pub fn detach_disk_provenance(&mut self){self.disk=None;}}
 
@@ -284,3 +299,4 @@ mod check_ignore_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+pub(crate) fn text_is_english()->bool{text::is_english()}

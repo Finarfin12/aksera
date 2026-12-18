@@ -2000,3 +2000,38 @@ fn t229_legacy_ufo_project_roundtrip_and_save_as_keep_ufo_suffix() {
     assert_eq!(zz_glif(&p), before, "original project untouched");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// T-232 (AC-69-3): membuka proyek rusak/hilang saat dokumen lain terbuka tidak mengubah dokumen,
+/// lokasi, maupun status belum tersimpan, dan pesannya tidak memuat istilah UFO.
+#[test]
+fn t232_failed_open_keeps_current_document_untouched() {
+    let base = zz_base("t232");
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let broken = base.join("Rusak.ufo");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("metainfo.plist"), b"bukan plist").unwrap();
+    let gone = base.join("Hilang.ufo");
+    for english in [true, false] {
+        text::set_english(english);
+        for target in [&broken, &gone] {
+            a.edit(|g| g.contours.push(font_editor_core::rectangle((5.0, 5.0).into(), (9.0, 9.0).into())));
+            assert!(a.dirty());
+            let (path, glyph, saved, name) = (a.path.clone(), a.glyph.clone(), a.saved.clone(), a.active_name.clone());
+            a.stage.next_path = Some(target.to_string_lossy().into_owned());
+            a.request(Pending::Open);
+            a.confirm_pending(Pending::Open);
+            assert!(a.file_error, "failure must be shown as an error");
+            assert_eq!(a.path, path, "location unchanged");
+            assert_eq!(a.glyph, glyph, "open document unchanged");
+            assert_eq!(a.saved, saved);
+            assert_eq!(a.active_name, name);
+            assert!(a.dirty(), "unsaved status unchanged");
+            let shown = a.status.replace(&*target.to_string_lossy(), "<path>").replace(".ufo", "<suffix>").to_lowercase();
+            assert!(!shown.contains("ufo"), "term leaked ({english}): {}", a.status);
+            a.pending = None;
+            a.stage.next_path = None;
+        }
+    }
+    text::set_english(false);
+    let _ = std::fs::remove_dir_all(&base);
+}

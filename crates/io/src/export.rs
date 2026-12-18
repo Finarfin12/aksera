@@ -332,7 +332,7 @@ pub fn compile_document_to_ttf(
     doc: &Document,
     family_override: Option<&str>,
 ) -> Result<Vec<u8>, String> {
-    let guard = make_temp_dir("aksera-export-ufo")?;
+    let guard = make_temp_dir("aksera-export-project")?;
     let ufo_dir = guard.0.join("font.ufo");
     let mut clone = doc.clone();
     clone.detach_disk_provenance();
@@ -340,11 +340,13 @@ pub fn compile_document_to_ttf(
         clone.font.font_info.family_name = Some(fam.to_string());
     }
     clone.save_project(&ufo_dir)?;
-    let input = fontc::Input::new(&ufo_dir).map_err(|e| e.to_string())?;
+    let en = crate::text_is_english();
+    let input = fontc::Input::new(&ufo_dir).map_err(|e| crate::lib_error(&e, &[&ufo_dir], en))?;
     let source = input
         .create_source(&fontc::SourceOptions::default())
-        .map_err(|e| e.to_string())?;
-    fontc::generate_font(source, fontc::Options::default()).map_err(|e| e.to_string())
+        .map_err(|e| crate::lib_error(&e, &[&ufo_dir], en))?;
+    fontc::generate_font(source, fontc::Options::default())
+        .map_err(|e| crate::lib_error(&e, &[&ufo_dir], en))
 }
 
 pub fn encode_woff2(ttf: &[u8]) -> Result<Vec<u8>, String> {

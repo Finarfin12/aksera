@@ -18,3 +18,5 @@ pub const GASP_ORDER:&str="gasp ranges must be increasing.";
 pub const JOURNAL:&str="Invalid recovery journal.";
 pub const PROJECT_LINK:&str="Symbolic links are not allowed inside projects.";
 pub const RENAME_FEATURES:&str="Renaming is not available for projects containing feature code.";
+pub const FOLDER_NOT_FOUND:&str="The project folder was not found. It may have been moved or deleted.";
+pub const PROJECT_WORD:&str="project";

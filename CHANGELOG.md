@@ -1,3 +1,10 @@
+# 0.6.9, 2026-12-18
+
+- **Error messages from the font libraries no longer say "UFO" (`crates/io/src/lib.rs`):** a failed Open, Save, Recover, Import or Export could still show the library's own wording ("cannot access UFO package", "failed to load UFO ..."). One function (`lib_error`) now rewrites every such message before it is shown, replacing the word with "project" ("proyek" in Indonesian). It is used by Open, Save, recovery of an interrupted save, the compile check, font import and TTF export. Your folder locations are never touched, so a `.ufo` suffix or a folder name containing the word stays as it is.
+- **A missing project folder gets a clear message:** "The project folder was not found. It may have been moved or deleted." / "Folder proyek tidak ditemukan. Mungkin sudah dipindah atau dihapus." followed by the location (`FOLDER_NOT_FOUND`). The folder is checked before it is loaded.
+- **A failed Open still changes nothing:** the open document, its location and its unsaved state stay exactly as they were.
+- **Tests:** T-231 triggers real errors (missing folder, empty folder, broken `metainfo.plist`, broken `.glif`, a plain file named `.ufo`, a recovery journal beside a broken folder, saving into a broken folder, a failing export) in English and Indonesian; T-232 opens a broken and a missing project while another document with unsaved changes is open. Plan 5h and PRD AC-69-1..3.
+
 # 0.6.8, 2026-12-18
 
 - **The word "UFO" is gone from everything you read in the app:** menus, dialog titles, help, status messages and error messages now say "project" ("proyek" in Indonesian) in English and Indonesian (`strings/en|id/ui.json`, `strings/en|id/io.rs`, `crates/io/src/font_import.rs`, `crates/agent/src/lib.rs`). The project folder still ends in `.ufo` and the save format is unchanged, so old projects open and save exactly as before.

@@ -497,10 +497,11 @@ where
 
     if let Err(e) = norad_font.save(&tmp_ufo) {
         let _ = std::fs::remove_dir_all(&tmp_ufo);
+        let detail = crate::lib_error(&e, &[&tmp_ufo], en);
         return Err(if en {
-            format!("Failed to save project: {e}")
+            format!("Failed to save project: {detail}")
         } else {
-            format!("Gagal menyimpan proyek: {e}")
+            format!("Gagal menyimpan proyek: {detail}")
         });
     }
 

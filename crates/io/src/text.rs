@@ -25,3 +25,6 @@ pub fn GASP_ORDER()->&'static str{if EN.load(Ordering::Relaxed){en::GASP_ORDER}e
 pub fn JOURNAL()->&'static str{if EN.load(Ordering::Relaxed){en::JOURNAL}else{id::JOURNAL}}
 pub fn PROJECT_LINK()->&'static str{if EN.load(Ordering::Relaxed){en::PROJECT_LINK}else{id::PROJECT_LINK}}
 pub fn RENAME_FEATURES()->&'static str{if EN.load(Ordering::Relaxed){en::RENAME_FEATURES}else{id::RENAME_FEATURES}}
+pub fn FOLDER_NOT_FOUND()->&'static str{if EN.load(Ordering::Relaxed){en::FOLDER_NOT_FOUND}else{id::FOLDER_NOT_FOUND}}
+pub fn is_english()->bool{EN.load(Ordering::Relaxed)}
+pub fn project_word(en_lang:bool)->&'static str{if en_lang{en::PROJECT_WORD}else{id::PROJECT_WORD}}

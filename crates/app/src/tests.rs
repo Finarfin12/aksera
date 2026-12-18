@@ -1662,3 +1662,260 @@ fn t217_preview_fit_shows_whole_sentence() {
     assert_eq!(preview_fit_px(96.0, 0.0, 1000.0, 500.0), 96.0);
     assert_eq!(PREVIEW_MIN_PX, 16.0);
 }
+
+// ---- 0.6.7: dialog impor dan jalur proyek (T-219..T-226) ----
+
+fn zz_base(tag: &str) -> std::path::PathBuf {
+    let base = std::env::temp_dir().join(format!("ZZTest-aksera-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+/// Aplikasi dengan proyek tersimpan (bersih) di `base/name`; lebar kotak membedakan isi.
+fn zz_app_with_project(base: &std::path::Path, name: &str, width: f64) -> EditorApp {
+    let mut a = EditorApp::default();
+    a.switch_char('A');
+    a.edit(|g| g.contours.push(font_editor_core::rectangle((0.0, 0.0).into(), (width, 700.0).into())));
+    a.path = base.join(name).to_string_lossy().into_owned();
+    a.stage.info.family = "ZZTest".into();
+    a.stage.info.style = "Regular".into();
+    a.save_all().unwrap();
+    a
+}
+
+fn zz_glif(path: &str) -> Vec<u8> {
+    std::fs::read(std::path::Path::new(path).join("glyphs").join("A_.glif")).unwrap()
+}
+
+fn zz_either(key: &str) -> [String; 2] {
+    text::set_english(true);
+    let en = text::get(key).to_string();
+    text::set_english(false);
+    let id = text::get(key).to_string();
+    [en, id]
+}
+
+fn zz_result(ufo: &str, kinds: Vec<font_editor_io::font_import::NotIncludedKind>) -> font_editor_io::font_import::FontImportResult {
+    font_editor_io::font_import::FontImportResult {
+        ufo_path: std::path::PathBuf::from(ufo),
+        glyph_count: 1,
+        not_included: kinds,
+        restricted_embedding: false,
+    }
+}
+
+#[test]
+fn t219_file_pickers_cancelled_leave_state_and_never_use_folder_picker() {
+    let base = zz_base("t219");
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let (path, glyph) = (a.path.clone(), a.glyph.clone());
+    a.svg_file_picked(None);
+    assert!(!a.import_ui.svg.open && a.import_ui.svg.path.is_none());
+    a.font_file_picked(None);
+    assert!(!a.import_ui.font.open && a.import_ui.font.source_path.is_none());
+    assert_eq!(a.path, path);
+    assert!(a.stage.next_path.is_none());
+    assert_eq!(a.glyph, glyph);
+    // jalur asli: pemilih berkas dipanggil langsung, tanpa pemilih folder proyek
+    let src = include_str!("import_ui.rs");
+    assert!(!src.contains("native_dialog"), "import must not call the project folder picker");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t220_svg_import_then_save_goes_to_original_project() {
+    let base = zz_base("t220");
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let path = a.path.clone();
+    let before = zz_glif(&path);
+    let svg = base.join("ZZTest-O.svg");
+    std::fs::write(&svg, br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80"/></svg>"#).unwrap();
+    a.svg_file_picked(Some(svg));
+    assert!(a.import_ui.svg.open && a.import_ui.svg.parsed.is_some());
+    assert!(a.stage.next_path.is_none());
+    a.apply_svg_import(true);
+    a.request(Pending::Save);
+    if a.pending.is_some() {
+        a.perform(Pending::Save);
+    }
+    assert_eq!(a.path, path);
+    assert!(a.stage.next_path.is_none());
+    assert_ne!(zz_glif(&path), before, "saved content must land in the original project");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t221_open_other_project_cancel_then_save_keeps_destination() {
+    let base = zz_base("t221");
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let other = zz_app_with_project(&base, "Q.ufo", 123.0);
+    let (p, q) = (a.path.clone(), other.path.clone());
+    let q_before = zz_glif(&q);
+    a.edit(|g| g.contours.push(font_editor_core::rectangle((10.0, 10.0).into(), (50.0, 50.0).into())));
+    assert!(a.dirty());
+    a.stage.next_path = Some(q.clone());
+    a.request(Pending::Open);
+    assert!(a.pending.is_some(), "dirty project asks before leaving");
+    a.cancel_pending();
+    assert!(a.pending.is_none() && a.stage.next_path.is_none());
+    a.request(Pending::Save);
+    if a.pending.is_some() {
+        a.perform(Pending::Save);
+    }
+    assert_eq!(a.path, p);
+    assert_eq!(zz_glif(&q), q_before, "cancelled folder must stay untouched");
+    assert_eq!(zz_glif(&p).len() > q_before.len(), true);
+    assert!(String::from_utf8_lossy(&zz_glif(&p)).contains("400"), "P holds its own content");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t222_save_as_existing_folder_cancel_then_save_and_tour_clear() {
+    let base = zz_base("t222");
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let other = zz_app_with_project(&base, "Q.ufo", 123.0);
+    let (p, q) = (a.path.clone(), other.path.clone());
+    let q_before = zz_glif(&q);
+    a.edit(|g| g.contours.push(font_editor_core::rectangle((10.0, 10.0).into(), (50.0, 50.0).into())));
+    a.stage.next_path = Some(q.clone());
+    a.request(Pending::Save);
+    assert!(a.pending.is_some(), "existing folder asks before replacing");
+    a.cancel_pending();
+    assert!(a.stage.next_path.is_none());
+    a.request(Pending::Save);
+    if a.pending.is_some() {
+        a.perform(Pending::Save);
+    }
+    assert_eq!(a.path, p);
+    assert_eq!(zz_glif(&q), q_before);
+    // tur aktif: permintaan ditolak dan jalur terpilih tidak boleh tertinggal
+    a.stage.tour_active = true;
+    a.stage.next_path = Some(q.clone());
+    a.request(Pending::Save);
+    assert!(a.stage.next_path.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t223_font_import_done_clean_project_opens_overview_with_message() {
+    use font_editor_io::font_import::NotIncludedKind;
+    let base = zz_base("t223");
+    let imported = zz_app_with_project(&base, "R.ufo", 321.0);
+    let r = imported.path.clone();
+    let mut a = EditorApp::default();
+    a.font_import_finished(Ok(zz_result(&r, vec![NotIncludedKind::Kerning])));
+    a.apply_ready_font_import();
+    assert_eq!(a.path, r);
+    assert!(a.stage.overview);
+    assert!(zz_either("FONT_OPENED_PROJECT").contains(&a.status));
+    assert!(a.import_ui.font.show_excluded_banner);
+    assert!(a.pending.is_none() && a.stage.next_path.is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t224_font_import_done_with_unsaved_changes_cancel_and_yes() {
+    let base = zz_base("t224");
+    let imported = zz_app_with_project(&base, "R.ufo", 321.0);
+    let r = imported.path.clone();
+    let r_before = zz_glif(&r);
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let p = a.path.clone();
+    a.edit(|g| g.contours.push(font_editor_core::rectangle((10.0, 10.0).into(), (50.0, 50.0).into())));
+    let edited = a.glyph.clone();
+    a.font_import_finished(Ok(zz_result(&r, vec![])));
+    a.apply_ready_font_import();
+    assert_eq!(a.path, p, "project is not replaced before the user agrees");
+    assert!(matches!(a.pending, Some(Pending::Open)));
+    assert_eq!(a.glyph, edited);
+    a.cancel_pending();
+    assert_eq!(a.path, p);
+    assert_eq!(a.glyph, edited, "unsaved changes survive Cancel");
+    assert!(a.stage.next_path.is_none() && a.pending.is_none());
+    assert!(std::path::Path::new(&r).is_dir() && zz_glif(&r) == r_before, "imported UFO stays on disk");
+    assert!(a.status.contains(&r), "message names the location: {}", a.status);
+    assert!(!a.stage.overview);
+    // Ya: proyek hasil impor terbuka
+    let mut b = zz_app_with_project(&base, "S.ufo", 400.0);
+    b.edit(|g| g.contours.push(font_editor_core::rectangle((10.0, 10.0).into(), (50.0, 50.0).into())));
+    b.font_import_finished(Ok(zz_result(&r, vec![])));
+    b.apply_ready_font_import();
+    assert!(matches!(b.pending, Some(Pending::Open)));
+    b.pending = None;
+    b.confirm_pending(Pending::Open);
+    assert_eq!(b.path, r);
+    assert!(b.stage.overview);
+    assert!(zz_either("FONT_OPENED_PROJECT").contains(&b.status));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t225_font_import_done_waits_for_other_confirm_and_tour_and_busy_ignores_reopen() {
+    let base = zz_base("t225");
+    let imported = zz_app_with_project(&base, "R.ufo", 321.0);
+    let r = imported.path.clone();
+    // konfirmasi lain terbuka
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let p = a.path.clone();
+    a.pending = Some(Pending::Clear);
+    a.font_import_finished(Ok(zz_result(&r, vec![])));
+    a.apply_ready_font_import();
+    assert_eq!(a.path, p);
+    assert!(matches!(a.pending, Some(Pending::Clear)), "other confirm not overwritten");
+    assert!(a.stage.next_path.is_none());
+    assert!(a.import_ui.ready_font.is_some(), "result is kept, not lost");
+    a.pending = None;
+    a.apply_ready_font_import();
+    assert_eq!(a.path, r);
+    assert!(a.import_ui.ready_font.is_none());
+    // tur aktif
+    let mut t = zz_app_with_project(&base, "T.ufo", 400.0);
+    let tp = t.path.clone();
+    t.stage.tour_active = true;
+    t.font_import_finished(Ok(zz_result(&r, vec![])));
+    t.apply_ready_font_import();
+    assert_eq!(t.path, tp);
+    assert!(t.import_ui.ready_font.is_some());
+    t.stage.tour_active = false;
+    t.apply_ready_font_import();
+    assert_eq!(t.path, r);
+    // impor berjalan: Buka font baru diabaikan
+    let mut b = EditorApp::default();
+    let (_tx, rx) = std::sync::mpsc::channel();
+    b.import_ui.font.busy = true;
+    b.import_ui.font.rx = Some(rx);
+    b.import_ui.font.cancel_flag = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    b.import_ui.font.source_path = Some(std::path::PathBuf::from("ZZTest-running.otf"));
+    b.font_file_picked(Some(std::path::PathBuf::from("ZZTest-other.otf")));
+    assert!(b.import_ui.font.busy && b.import_ui.font.rx.is_some() && b.import_ui.font.cancel_flag.is_some());
+    assert_eq!(b.import_ui.font.source_path, Some(std::path::PathBuf::from("ZZTest-running.otf")));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn t226_open_failure_shows_error_and_woff_gets_explanation() {
+    let base = zz_base("t226");
+    let broken = base.join("Broken.ufo");
+    std::fs::create_dir_all(&broken).unwrap();
+    let mut a = zz_app_with_project(&base, "P.ufo", 400.0);
+    let p = a.path.clone();
+    a.font_import_finished(Ok(zz_result(&broken.to_string_lossy(), vec![font_editor_io::font_import::NotIncludedKind::Kerning])));
+    a.apply_ready_font_import();
+    assert_eq!(a.path, p);
+    assert!(a.file_error, "failure is reported as an error");
+    assert!(!zz_either("FONT_OPENED_PROJECT").contains(&a.status), "error not overwritten by success: {}", a.status);
+    assert!(!a.stage.overview);
+    assert!(!a.import_ui.font.show_excluded_banner);
+    assert!(a.stage.next_path.is_none());
+    // pemilih berkas hanya menawarkan TTF/OTF/TTC/OTC
+    assert_eq!(import_ui::FONT_PICKER_EXTS.as_slice(), ["ttf", "otf", "ttc", "otc"].as_slice());
+    // WOFF yang ditarik ke jendela tetap mendapat penjelasan
+    text::set_english(true);
+    let mut d = EditorApp::default();
+    d.handle_dropped_paths(vec![base.join("ZZTest.woff2")]);
+    assert!(d.import_ui.font.open);
+    assert!(d.import_ui.font.error.contains("WOFF"), "{}", d.import_ui.font.error);
+    text::set_english(false);
+    let _ = std::fs::remove_dir_all(&base);
+}

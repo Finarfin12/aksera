@@ -11,6 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
+/// Extensions offered by the font file picker. WOFF/WOFF2 are not importable, so they are not offered.
+pub const FONT_PICKER_EXTS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
+
 pub enum FontImportMsg {
     Progress(usize, usize),
     Done(Result<FontImportResult, String>),
@@ -74,10 +77,18 @@ impl Default for FontOpenState {
     }
 }
 
+pub struct ReadyFont {
+    pub ufo: PathBuf,
+    pub not_included: Vec<NotIncludedKind>,
+}
+
 #[derive(Default)]
 pub struct ImportUiState {
     pub svg: SvgImportState,
     pub font: FontOpenState,
+    pub ready_font: Option<ReadyFont>,
+    pub kept_ufo: Option<String>,
+    pub last_ready_kinds: Vec<NotIncludedKind>,
 }
 
 impl EditorApp {
@@ -86,6 +97,18 @@ impl EditorApp {
             self.fail(text::get("NO_OPEN_GLYPH"));
             return;
         }
+        let picked = rfd::FileDialog::new()
+            .set_title(text::DIALOG_OPEN())
+            .add_filter("SVG", &["svg"])
+            .pick_file();
+        self.svg_file_picked(picked);
+    }
+
+    /// Result of the SVG file picker. Cancel (None) changes nothing; the import window opens only for a chosen file.
+    pub fn svg_file_picked(&mut self, p: Option<PathBuf>) {
+        let Some(p) = p else {
+            return;
+        };
         let first_ch = self
             .document
             .char_of(&self.active_name)
@@ -95,16 +118,7 @@ impl EditorApp {
             letter_kind: LetterKind::guess_from_char(first_ch),
             ..Default::default()
         };
-        if self.native_dialog(false) {
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter("SVG", &["svg"])
-                .pick_file()
-            {
-                self.load_svg_from_path(p);
-            } else {
-                self.import_ui.svg.open = false;
-            }
-        }
+        self.load_svg_from_path(p);
     }
 
     pub fn load_svg_from_path(&mut self, path: PathBuf) {
@@ -171,20 +185,29 @@ impl EditorApp {
     }
 
     pub fn open_font_file_dialog(&mut self) {
+        if self.import_ui.font.busy {
+            return;
+        }
+        let picked = rfd::FileDialog::new()
+            .set_title(text::DIALOG_OPEN())
+            .add_filter("Font", &FONT_PICKER_EXTS)
+            .pick_file();
+        self.font_file_picked(picked);
+    }
+
+    /// Result of the font file picker. Cancel (None) changes nothing; a running import is never replaced.
+    pub fn font_file_picked(&mut self, p: Option<PathBuf>) {
+        let Some(p) = p else {
+            return;
+        };
+        if self.import_ui.font.busy {
+            return;
+        }
         self.import_ui.font = FontOpenState {
             open: true,
             ..Default::default()
         };
-        if self.native_dialog(false) {
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter("Font", &["ttf", "otf", "ttc", "otc", "woff", "woff2"])
-                .pick_file()
-            {
-                self.load_font_source(p);
-            } else {
-                self.import_ui.font.open = false;
-            }
-        }
+        self.load_font_source(p);
     }
 
     pub fn load_font_source(&mut self, path: PathBuf) {
@@ -281,20 +304,68 @@ impl EditorApp {
             self.import_ui.font.busy = false;
             self.import_ui.font.rx = None;
             self.import_ui.font.cancel_flag = None;
-            match res {
-                Ok(ok) => {
-                    self.import_ui.font.open = false;
-                    self.import_ui.font.last_not_included = ok.not_included;
-                    self.import_ui.font.show_excluded_banner = !self.import_ui.font.last_not_included.is_empty();
-                    self.stage.next_path = Some(ok.ufo_path.to_string_lossy().into_owned());
-                    self.perform(Pending::Open);
-                    self.stage.overview = true;
-                    self.notify(text::get("FONT_OPENED_PROJECT"));
-                }
-                Err(e) => {
-                    self.import_ui.font.error = e;
-                }
+            self.font_import_finished(res);
+        }
+    }
+
+    /// Stores a finished import. The project is opened later by `apply_ready_font_import`.
+    pub fn font_import_finished(&mut self, res: Result<FontImportResult, String>) {
+        match res {
+            Ok(ok) => {
+                self.import_ui.font.open = false;
+                self.import_ui.ready_font = Some(ReadyFont {
+                    ufo: ok.ufo_path,
+                    not_included: ok.not_included,
+                });
             }
+            Err(e) => {
+                self.import_ui.font.error = e;
+            }
+        }
+    }
+
+    /// Opens a finished import through the normal confirmation path, once no other confirmation
+    /// is open and the tour is not running. Called every frame.
+    pub fn apply_ready_font_import(&mut self) {
+        if self.import_ui.ready_font.is_none()
+            || self.pending.is_some()
+            || self.stage.tour_active
+            || self.stage.next_path.is_some()
+        {
+            return;
+        }
+        let Some(ready) = self.import_ui.ready_font.take() else {
+            return;
+        };
+        let ufo = ready.ufo.to_string_lossy().into_owned();
+        self.import_ui.kept_ufo = Some(ufo.clone());
+        self.import_ui.last_ready_kinds = ready.not_included;
+        self.stage.next_path = Some(ufo);
+        self.request(Pending::Open);
+        if self.pending.is_none() {
+            self.finish_font_open();
+        }
+    }
+
+    /// After an Open that came from a font import: overview, banner and message only if the project really opened.
+    pub fn finish_font_open(&mut self) {
+        let Some(ufo) = self.import_ui.kept_ufo.take() else {
+            return;
+        };
+        let kinds = std::mem::take(&mut self.import_ui.last_ready_kinds);
+        if self.path == ufo {
+            self.import_ui.font.show_excluded_banner = !kinds.is_empty();
+            self.import_ui.font.last_not_included = kinds;
+            self.stage.overview = true;
+            self.notify(text::get("FONT_OPENED_PROJECT"));
+        }
+    }
+
+    /// The user kept the current project: the imported UFO stays on disk and the message says where.
+    pub fn font_import_kept(&mut self) {
+        if let Some(ufo) = self.import_ui.kept_ufo.take() {
+            self.import_ui.last_ready_kinds.clear();
+            self.notify(text::get("FONT_IMPORT_KEPT").replace("{path}", &ufo));
         }
     }
 
@@ -306,6 +377,10 @@ impl EditorApp {
                 .map(|f| f.path().to_path_buf())
                 .collect()
         });
+        self.handle_dropped_paths(paths);
+    }
+
+    pub fn handle_dropped_paths(&mut self, paths: Vec<PathBuf>) {
         for p in paths {
             let ext = p
                 .extension()

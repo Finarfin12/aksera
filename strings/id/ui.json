@@ -542,6 +542,7 @@
   "OPEN_FONT_TITLE": "Buka font",
   "HELP_OPEN_FONT": "Buka berkas TTF, OTF, TTC, atau OTC menjadi proyek UFO baru.",
   "FONT_OPENED_PROJECT": "Font dibuka sebagai proyek baru",
+  "FONT_IMPORT_KEPT": "Proyek font disimpan di {path}. Proyekmu yang sekarang tetap terbuka.",
   "SHOW_NOT_INCLUDED": "Tampilkan yang tidak ikut",
   "FONT_COLLECTION_PICK": "Pilih satu font dari koleksi",
   "FAMILY_LABEL": "Keluarga",

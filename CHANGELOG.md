@@ -1,3 +1,10 @@
+# 0.6.7, 2026-12-18
+
+- **Open font and Import SVG show exactly one dialog (`crates/app/src/import_ui.rs`):** both commands opened the project folder picker first and the file picker second, and cancelling the first left an empty import window. They now call the file picker directly; cancelling changes nothing. The font picker offers only TTF, OTF, TTC and OTC (WOFF dropped onto the window still gets its explanation). A second Open font while an import is running is ignored.
+- **Save can no longer go to the wrong folder (`crates/app/src/main.rs`):** the folder chosen for Open or Save as stayed in `next_path` after Cancel, so the next Save could write into a project that was never opened. Cancel (and a refused request during the tour) now clears it.
+- **Finished font import respects unsaved changes:** the result goes through the normal Open check. With unsaved changes you are asked first; Cancel keeps your project and changes, the imported UFO stays on disk and the message names its folder (`FONT_IMPORT_KEPT`). The result waits while another confirmation is open or the tour runs, and the overview, the "not included" banner and the success message appear only after the project really opened; an open error is no longer overwritten by the success message.
+- **Docs:** PRD AC-67-1..5, architecture section 15, plan 5f, tests T-219..T-227.
+
 # 0.6.6, 2026-12-18
 
 - **AI panel explains itself and has one switch per feature (`crates/agent/src/providers.rs`, `crates/app/src/ai_ui.rs`):** Settings › AI now says what the in-app engine is for, what each mode means, and lists five features (AI plan, Ask Tutor, Spacing feedback, Explain finding, Guess letters from photo), each with a description, where to open it, what it sends, and its own saved switch (`AiConfig.features`, all on for old `ai-providers.json`; the engine still starts Off).

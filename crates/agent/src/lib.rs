@@ -1300,7 +1300,7 @@ fn run_create_glyph(host: &mut dyn FontHost, args: &Value) -> Result<ToolOutcome
         || name.contains('\\')
     {
         return Err(inv(
-            "Invalid UFO glyph name: must be 1..=63 characters with no whitespace or path separators.",
+            "Invalid glyph name: must be 1..=63 characters with no whitespace or path separators.",
         ));
     }
     let unicode = parse_unicode_arg(args)?;

@@ -98,7 +98,7 @@ impl EditorApp {
             return;
         }
         let picked = rfd::FileDialog::new()
-            .set_title(text::DIALOG_OPEN())
+            .set_title(text::DIALOG_PICK_SVG())
             .add_filter("SVG", &["svg"])
             .pick_file();
         self.svg_file_picked(picked);
@@ -189,7 +189,7 @@ impl EditorApp {
             return;
         }
         let picked = rfd::FileDialog::new()
-            .set_title(text::DIALOG_OPEN())
+            .set_title(text::DIALOG_PICK_FONT())
             .add_filter("Font", &FONT_PICKER_EXTS)
             .pick_file();
         self.font_file_picked(picked);
@@ -361,7 +361,7 @@ impl EditorApp {
         }
     }
 
-    /// The user kept the current project: the imported UFO stays on disk and the message says where.
+    /// The user kept the current project: the imported project stays on disk and the message says where.
     pub fn font_import_kept(&mut self) {
         if let Some(ufo) = self.import_ui.kept_ufo.take() {
             self.import_ui.last_ready_kinds.clear();

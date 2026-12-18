@@ -1389,3 +1389,276 @@ fn t197_t198_uninstall_cleanup_and_purge() {
     export_ui::uninstall_cleanup_in(std::slice::from_ref(&appdata), false, false);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- 0.6.6: AI features, blocker, sample text (T-209..T-217) ----
+
+fn t66_app_with_ready_byok(base_url: &str) -> EditorApp {
+    use font_editor_agent::providers::*;
+    let mut app = EditorApp::default();
+    app.ai.config.mode = AiEngineMode::Byok;
+    app.ai.config.providers = vec![UserProvider {
+        id: "t66-mock".to_string(),
+        name: "Mock".to_string(),
+        api_format: ApiFormat::OpenAi,
+        base_url: base_url.to_string(),
+        selected_model: "mock-vision".to_string(),
+    }];
+    app.ai.config.active_provider_id = "t66-mock".to_string();
+    app.ai.models_cache.providers.insert(
+        "t66-mock".to_string(),
+        CachedProviderModels {
+            fetched_at_unix: now_unix_secs(),
+            models: vec![ModelInfo {
+                id: "mock-vision".to_string(),
+                display_name: "Mock".to_string(),
+                supports_vision: true,
+            }],
+        },
+    );
+    app
+}
+
+fn t66_counting_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let count = std::sync::Arc::new(AtomicUsize::new(0));
+    let c2 = count.clone();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let Ok(mut s) = s else { continue };
+            c2.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    (url, count)
+}
+
+#[test]
+fn t209_features_default_on_for_old_and_fresh_config() {
+    use font_editor_agent::providers::*;
+    let old: AiConfig = serde_json::from_str(r#"{"mode":"byok","session_token_limit":1234}"#).unwrap();
+    assert_eq!(old.mode, AiEngineMode::Byok);
+    assert_eq!(old.session_token_limit, 1234);
+    for f in AiFeature::ALL {
+        assert!(old.features.is_on(f));
+    }
+    let partial: AiConfig = serde_json::from_str(r#"{"features":{"tutor":false}}"#).unwrap();
+    assert!(!partial.features.is_on(AiFeature::Tutor));
+    for f in AiFeature::ALL {
+        if f != AiFeature::Tutor {
+            assert!(partial.features.is_on(f));
+        }
+    }
+    let fresh = AiConfig::from_presets(&PresetsFile::default());
+    assert_eq!(fresh.mode, AiEngineMode::Off);
+    assert!(AiFeature::ALL.iter().all(|f| fresh.features.is_on(*f)));
+}
+
+#[test]
+fn t210_each_feature_toggle_persists_alone() {
+    use font_editor_agent::providers::*;
+    let dir = std::env::temp_dir().join(format!("aksera-t210-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for off in AiFeature::ALL {
+        let mut cfg = AiConfig::from_presets(&PresetsFile::default());
+        cfg.features.set(off, false);
+        cfg.save(&dir).unwrap();
+        let back = AiConfig::load(Some(&dir), &PresetsFile::default());
+        for f in AiFeature::ALL {
+            assert_eq!(back.features.is_on(f), f != off, "feature {f:?} after turning off {off:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn t211_blocker_matrix() {
+    use font_editor_agent::providers::*;
+    let (url, _c) = t66_counting_server();
+    for f in AiFeature::ALL {
+        // Engine off and external only
+        let mut app = t66_app_with_ready_byok(&url);
+        app.ai.config.mode = AiEngineMode::Off;
+        assert_eq!(app.ai_feature_blocker(f).as_deref(), Some(text::get("AI_INAPP_OFF")));
+        app.ai.config.mode = AiEngineMode::Mcp;
+        assert_eq!(app.ai_feature_blocker(f).as_deref(), Some(text::get("AI_INAPP_OFF")));
+        // Byok not ready
+        let mut app = t66_app_with_ready_byok(&url);
+        app.ai.models_cache.providers.clear();
+        assert_eq!(app.ai_feature_blocker(f).as_deref(), Some(text::get("AI_TEST_FIRST")));
+        // Byok ready
+        let mut app = t66_app_with_ready_byok(&url);
+        assert_eq!(app.ai_feature_blocker(f), None);
+        // Feature off wins over everything
+        app.ai.config.features.set(f, false);
+        assert_eq!(app.ai_feature_blocker(f).as_deref(), Some(text::get("AI_FEATURE_OFF")));
+        // CLI ready: image features refused, others allowed
+        let mut app = t66_app_with_ready_byok(&url);
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.config.clis = vec![UserCli {
+            id: "t66-cli".into(),
+            name: "Cli".into(),
+            command: "t66-cli".into(),
+            version_args: vec![],
+            prompt_args: vec![],
+        }];
+        app.ai.config.active_cli_id = "t66-cli".into();
+        app.ai.cli_detections = vec![CliDetection {
+            id: "t66-cli".into(),
+            name: "Cli".into(),
+            command: "t66-cli".into(),
+            available: true,
+            version: None,
+        }];
+        if f.needs_vision() {
+            assert_eq!(app.ai_feature_blocker(f).as_deref(), Some(text::get("AI_NO_VISION")));
+        } else {
+            assert_eq!(app.ai_feature_blocker(f), None);
+        }
+    }
+}
+
+#[test]
+fn t212_t214_t215_senders_send_nothing_when_blocked() {
+    use font_editor_agent::providers::AiFeature;
+    use std::sync::atomic::Ordering;
+    let (url, count) = t66_counting_server();
+
+    // T-212: every sender with its feature off sends nothing and leaves busy flags alone.
+    let mut app = t66_app_with_ready_byok(&url);
+    for f in AiFeature::ALL {
+        app.ai.config.features.set(f, false);
+    }
+    app.ai.tutor_query = "what is kerning".to_string();
+    app.request_plan_from_query("make an a".to_string());
+    app.run_tutor_query();
+    app.request_spacing_critique();
+    app.request_explain_finding("a", "C1", 1, "detail");
+    app.request_free_photo_ai_guess();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(count.load(Ordering::SeqCst), 0, "a turned-off feature sent a request");
+    assert!(!app.ai.plan_busy && !app.ai.tutor_busy && !app.ai.critique_busy && !app.ai.explain_busy && !app.photo.free_ai_busy);
+    assert_eq!(app.ai.plan_error, text::get("AI_FEATURE_OFF"));
+    assert_eq!(app.ai.critique_text, text::get("AI_FEATURE_OFF"));
+    assert_eq!(app.ai.explain_answer, text::get("AI_FEATURE_OFF"));
+    assert_eq!(app.photo.free_error.as_deref(), Some(text::get("AI_FEATURE_OFF")));
+    // Tutor with its switch off answers from the built-in lessons, no request.
+    assert!(!app.ai.tutor_answer.is_empty());
+
+    // T-214: token limit reached refuses all five (EN and ID wording).
+    for en in [true, false] {
+        text::set_english(en);
+        let mut app = t66_app_with_ready_byok(&url);
+        app.ai.config.session_token_limit = 100;
+        app.ai.tokens_used_session = 100;
+        app.ai.tutor_query = "kerning".to_string();
+        app.request_plan_from_query("x".to_string());
+        app.run_tutor_query();
+        app.request_spacing_critique();
+        app.request_explain_finding("a", "C1", 1, "d");
+        app.request_free_photo_ai_guess();
+        let want = text::get("AI_TOKEN_LIMIT_REACHED");
+        assert_eq!(app.ai.plan_error, want);
+        assert_eq!(app.ai.tutor_answer, want);
+        assert_eq!(app.ai.critique_text, want);
+        assert_eq!(app.ai.explain_answer, want);
+        assert_eq!(app.photo.free_error.as_deref(), Some(want));
+    }
+    text::set_english(true);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+
+    // T-215: a second request while one runs is refused.
+    let mut app = t66_app_with_ready_byok(&url);
+    app.ai.plan_busy = true;
+    app.request_spacing_critique();
+    assert_eq!(app.ai.critique_text, text::get("AI_BUSY"));
+    app.request_explain_finding("a", "C1", 1, "d");
+    assert_eq!(app.ai.explain_answer, text::get("AI_BUSY"));
+    app.request_plan_from_query("x".to_string());
+    assert_eq!(app.ai.plan_error, text::get("AI_BUSY"));
+    assert!(!app.ai.critique_busy && !app.ai.explain_busy);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+
+    // Control: a ready, enabled feature does reach the provider.
+    let mut app = t66_app_with_ready_byok(&url);
+    app.request_plan_from_query("make an a".to_string());
+    assert!(app.ai.plan_busy);
+    for _ in 0..50 {
+        if count.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(count.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn t215_spacing_in_cli_mode_is_refused_with_no_vision() {
+    use font_editor_agent::providers::*;
+    let (url, _c) = t66_counting_server();
+    let mut app = t66_app_with_ready_byok(&url);
+    app.ai.config.mode = AiEngineMode::Cli;
+    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![] }];
+    app.ai.config.active_cli_id = "c".into();
+    app.ai.cli_detections = vec![CliDetection { id: "c".into(), name: "c".into(), command: "c".into(), available: true, version: None }];
+    app.request_spacing_critique();
+    assert_eq!(app.ai.critique_text, text::get("AI_NO_VISION"));
+    assert!(!app.ai.critique_busy);
+}
+
+#[test]
+fn t213_non_ai_paths_work_with_every_feature_off() {
+    use font_editor_agent::providers::AiFeature;
+    let mut app = EditorApp::default();
+    for f in AiFeature::ALL {
+        app.ai.config.features.set(f, false);
+    }
+    // Command search stays; Tutor answers from the built-in lessons.
+    app.ai.tutor_query = "space".to_string();
+    app.run_tutor_query();
+    assert!(!app.ai.tutor_busy);
+    assert!(!app.ai.tutor_answer.is_empty());
+    assert!(!app.ai.tutor_answer.is_empty() && app.ai.tutor_answer != text::get("AI_FEATURE_OFF"));
+}
+
+#[test]
+fn t216_sample_text_and_menu() {
+    assert_eq!(crate::spacing::SAMPLE_TEXT, "The quick brown fox jumps over the lazy dog.");
+    let st = crate::spacing::SpacingState::default();
+    assert_eq!(st.text, crate::spacing::SAMPLE_TEXT);
+    assert_eq!(st.custom_text, crate::spacing::SAMPLE_TEXT);
+    let src = include_str!("spacing_ui.rs");
+    let pos: Vec<usize> = ["crate::spacing::SAMPLE_TEXT,", "\"AVATAR Tokyo nonono\"", "\"HOHOHOH\"", "\"nonono\"", "\"AVATAR\"", "\"0123456789\""]
+        .iter()
+        .map(|s| src.find(s).unwrap_or_else(|| panic!("missing {s}")))
+        .collect();
+    assert!(pos.windows(2).all(|w| w[0] < w[1]), "menu order");
+}
+
+#[test]
+fn t217_preview_fit_shows_whole_sentence() {
+    use crate::spacing::{preview_fit_px, PREVIEW_MIN_PX};
+    let n = crate::spacing::SAMPLE_TEXT.chars().count() as f32;
+    for avail in [1280.0f32 - 24.0, 1800.0 - 24.0] {
+        for (upm, adv) in [(1000.0f32, 500.0f32), (2048.0, 1400.0)] {
+            let total = n * adv;
+            for base in [24.0f32, 60.0, 96.0] {
+                let px = preview_fit_px(base, total, upm, avail);
+                assert!(px <= base + f32::EPSILON, "never bigger than old size");
+                assert!(px >= PREVIEW_MIN_PX.min(base) - f32::EPSILON, "not below the floor");
+                let width = total / upm * px;
+                if px > PREVIEW_MIN_PX {
+                    assert!(width <= avail + 0.5, "sentence fits: {width} <= {avail}");
+                }
+            }
+        }
+    }
+    assert_eq!(preview_fit_px(96.0, 0.0, 1000.0, 500.0), 96.0);
+    assert_eq!(PREVIEW_MIN_PX, 16.0);
+}

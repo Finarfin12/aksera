@@ -556,7 +556,7 @@ impl EditorApp {
                                 RuleCode::C9 => "EXPLAIN_C9",
                             };
                             ui.label(text::in_language(key, en));
-                            if self.ai_is_inapp_ready() {
+                            if self.ai_is_inapp_ready() && self.ai.config.features.explain_finding {
                                 ui.add_space(4.0);
                                 if !self.ai.explain_notice_shown {
                                     ui.small(text::get("EXPLAIN_SEND_SUMMARY"));

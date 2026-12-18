@@ -115,6 +115,70 @@ pub struct UserCli {
     pub prompt_args: Vec<String>,
 }
 
+/// The five in-app AI features that can be switched on or off one by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiFeature {
+    Plan,
+    Tutor,
+    SpacingFeedback,
+    ExplainFinding,
+    PhotoGuess,
+}
+
+impl AiFeature {
+    pub const ALL: [AiFeature; 5] = [
+        AiFeature::Plan,
+        AiFeature::Tutor,
+        AiFeature::SpacingFeedback,
+        AiFeature::ExplainFinding,
+        AiFeature::PhotoGuess,
+    ];
+
+    /// Features that send an image and need a model with vision.
+    pub fn needs_vision(self) -> bool {
+        matches!(self, AiFeature::SpacingFeedback | AiFeature::PhotoGuess)
+    }
+}
+
+/// One switch per in-app AI feature. Everything is on unless the user turns it off.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AiFeatures {
+    pub plan: bool,
+    pub tutor: bool,
+    pub spacing_feedback: bool,
+    pub explain_finding: bool,
+    pub photo_guess: bool,
+}
+
+impl Default for AiFeatures {
+    fn default() -> Self {
+        Self { plan: true, tutor: true, spacing_feedback: true, explain_finding: true, photo_guess: true }
+    }
+}
+
+impl AiFeatures {
+    pub fn is_on(&self, f: AiFeature) -> bool {
+        match f {
+            AiFeature::Plan => self.plan,
+            AiFeature::Tutor => self.tutor,
+            AiFeature::SpacingFeedback => self.spacing_feedback,
+            AiFeature::ExplainFinding => self.explain_finding,
+            AiFeature::PhotoGuess => self.photo_guess,
+        }
+    }
+
+    pub fn set(&mut self, f: AiFeature, on: bool) {
+        match f {
+            AiFeature::Plan => self.plan = on,
+            AiFeature::Tutor => self.tutor = on,
+            AiFeature::SpacingFeedback => self.spacing_feedback = on,
+            AiFeature::ExplainFinding => self.explain_finding = on,
+            AiFeature::PhotoGuess => self.photo_guess = on,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[serde(default)]
 pub struct AiConfig {
@@ -124,6 +188,7 @@ pub struct AiConfig {
     pub session_token_limit: u64,
     pub providers: Vec<UserProvider>,
     pub clis: Vec<UserCli>,
+    pub features: AiFeatures,
 }
 
 impl AiConfig {
@@ -171,6 +236,7 @@ impl AiConfig {
                     prompt_args: c.prompt_args.clone(),
                 })
                 .collect(),
+            features: AiFeatures::default(),
         }
     }
 

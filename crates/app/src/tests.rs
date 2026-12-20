@@ -2035,3 +2035,218 @@ fn t232_failed_open_keeps_current_document_untouched() {
     text::set_english(false);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// ---- 0.6.10: check explanations match what each finding means (T-234..T-236) ----
+
+/// Exact explanation texts from 02-ARSITEKTUR 18.3 (C3..C8), EN then ID.
+const T234_EXACT: [(&str, &str, &str); 6] = [
+    ("EXPLAIN_C3",
+     "Issue: A curve has no node at its highest, lowest, leftmost, or rightmost position.\nImpact: Curves are harder to align and can look uneven at small text sizes.\nFix: Add nodes at those positions, or click Fix. The shape stays the same.",
+     "Masalah: Lengkungan tidak punya titik di posisi paling atas, bawah, kiri, atau kanan.\nAkibat: Lengkungan lebih sulit disejajarkan dan bisa tampak tidak rata di ukuran teks kecil.\nPerbaikan: Tambahkan titik di posisi itu, atau klik Perbaiki. Bentuk huruf tetap sama."),
+    ("EXPLAIN_C4",
+     "Issue: Two contours overlap, or one contour crosses itself.\nImpact: The overlapping area can turn into a hole when the font is displayed.\nFix: Unite the overlapping shapes or untangle the crossing lines, or click Fix.",
+     "Masalah: Dua kontur bertumpuk, atau satu kontur memotong dirinya sendiri.\nAkibat: Area yang bertumpuk bisa menjadi lubang saat font ditampilkan.\nPerbaikan: Gabungkan bentuk yang bertumpuk atau rapikan garis yang bersilangan, atau klik Perbaiki."),
+    ("EXPLAIN_C5",
+     "Issue: Two identical contours sit exactly on top of each other.\nImpact: When you move one, the other stays behind. Some programs can also show the shape as empty.\nFix: Delete one of them, or click Fix to keep only one.",
+     "Masalah: Ada dua kontur yang sama persis dan saling menindih.\nAkibat: Saat satu digeser, yang lain tertinggal. Beberapa program juga bisa menampilkan bentuknya kosong.\nPerbaikan: Hapus salah satunya, atau klik Perbaiki untuk menyisakan satu."),
+    ("EXPLAIN_C6",
+     "Issue: A contour has only one or two nodes and almost no area.\nImpact: It is not visible in text and is usually left over from a stray click.\nFix: Delete the contour or keep drawing it into a full shape. Clicking Fix deletes it.",
+     "Masalah: Kontur hanya punya satu atau dua titik dan hampir tidak punya luas.\nAkibat: Kontur ini tidak terlihat di teks dan biasanya sisa klik yang tidak sengaja.\nPerbaikan: Hapus kontur itu atau lanjutkan menggambarnya sampai utuh. Klik Perbaiki akan menghapusnya."),
+    ("EXPLAIN_C7",
+     "Issue: A node sits on the same spot as the next one, or in the middle of a straight line.\nImpact: It adds nothing to the shape and makes the contour harder to edit.\nFix: Delete the extra node, or click Fix.",
+     "Masalah: Ada titik yang menumpuk dengan titik di sebelahnya, atau berada di tengah garis lurus.\nAkibat: Titik itu tidak menambah bentuk dan membuat kontur lebih sulit diedit.\nPerbaikan: Hapus titik yang berlebih, atau klik Perbaiki."),
+    ("EXPLAIN_C8",
+     "Issue: A component has no base glyph, appears twice in the same place, or is scaled.\nImpact: Part of the letter can be missing, or its strokes can look thinner or thicker than the rest.\nFix: Click Fix to remove a doubled component. Correct an empty or scaled component by hand.",
+     "Masalah: Komponen tidak punya glyph induk, muncul dua kali di tempat yang sama, atau diubah skalanya.\nAkibat: Sebagian huruf bisa hilang, atau garisnya tampak lebih tipis atau lebih tebal dari bagian lain.\nPerbaikan: Klik Perbaiki untuk menghapus komponen ganda. Komponen kosong atau berskala perlu dibetulkan sendiri."),
+];
+
+/// Keywords that belong to one finding only: (EN, ID) lists per code C1..C9.
+fn t234_keywords(c: usize) -> (&'static [&'static str], &'static [&'static str]) {
+    match c {
+        1 => (&["not closed"], &["belum tertutup"]),
+        2 => (&["winding direction"], &["Arah putaran"]),
+        3 => (&["highest, lowest"], &["paling atas"]),
+        4 => (&["overlap", "crosses itself"], &["bertumpuk", "memotong dirinya"]),
+        5 => (&["identical"], &["sama persis"]),
+        6 => (&["one or two nodes"], &["satu atau dua titik"]),
+        7 => (&["same spot"], &["menumpuk dengan titik"]),
+        8 => (&["no base glyph"], &["tidak punya glyph induk"]),
+        _ => (&["codepoint"], &["Kode Unicode"]),
+    }
+}
+
+/// Glyph that really triggers the given rule (C1..C8). Extra variants where one rule has several triggers.
+fn t234_glyphs(code: font_editor_core::check::RuleCode) -> Vec<font_editor_core::Glyph> {
+    use font_editor_core::check::RuleCode as R;
+    use font_editor_core::{Component, Contour, Glyph, Node, Point, rectangle};
+    let rect = || rectangle(Point::new(0.0, 0.0), Point::new(200.0, 200.0));
+    let one = |c: Contour| Glyph { contours: vec![c], ..Default::default() };
+    match code {
+        R::C1 => {
+            let mut c = rect();
+            c.closed = false;
+            vec![one(c)]
+        }
+        R::C2 => {
+            let mut c = rect();
+            font_editor_core::boolean::reverse_contour(&mut c);
+            vec![one(c)]
+        }
+        R::C3 => {
+            let mut n0 = Node::corner(Point::new(0.0, 0.0));
+            n0.outgoing = Some(Point::new(0.0, 400.0));
+            let mut n1 = Node::corner(Point::new(400.0, 0.0));
+            n1.incoming = Some(Point::new(400.0, 400.0));
+            let n2 = Node::corner(Point::new(200.0, -100.0));
+            vec![one(Contour { nodes: vec![n0, n1, n2], closed: true })]
+        }
+        R::C4 => {
+            // Two overlapping squares, and one contour that crosses itself (bow-tie).
+            let overlap = Glyph {
+                contours: vec![rect(), rectangle(Point::new(100.0, 100.0), Point::new(300.0, 300.0))],
+                ..Default::default()
+            };
+            let bow = one(Contour {
+                nodes: vec![
+                    Node::corner(Point::new(0.0, 0.0)),
+                    Node::corner(Point::new(200.0, 200.0)),
+                    Node::corner(Point::new(200.0, 0.0)),
+                    Node::corner(Point::new(0.0, 200.0)),
+                ],
+                closed: true,
+            });
+            vec![overlap, bow]
+        }
+        R::C5 => vec![Glyph { contours: vec![rect(), rect()], ..Default::default() }],
+        R::C6 => vec![one(Contour { nodes: vec![Node::corner(Point::new(10.0, 10.0))], closed: false })],
+        R::C7 => {
+            let mut dup = rect();
+            dup.nodes.insert(1, Node::corner(dup.nodes[1].p));
+            let mut mid = rect();
+            mid.nodes.insert(1, Node::corner(Point::new(100.0, 0.0)));
+            vec![one(dup), one(mid)]
+        }
+        R::C8 => {
+            let id = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+            let comp = |base: &str, t: [f64; 6]| Component { base: base.into(), transform: t };
+            vec![
+                Glyph { components: vec![comp("", id)], ..Default::default() },
+                Glyph { components: vec![comp("a", id), comp("a", id)], ..Default::default() },
+                Glyph { components: vec![comp("a", [1.5, 0.0, 0.0, 1.0, 0.0, 0.0])], ..Default::default() },
+            ]
+        }
+        R::C9 => vec![],
+    }
+}
+
+fn t234_codes() -> [font_editor_core::check::RuleCode; 9] {
+    use font_editor_core::check::RuleCode as R;
+    [R::C1, R::C2, R::C3, R::C4, R::C5, R::C6, R::C7, R::C8, R::C9]
+}
+
+#[test]
+fn t234_each_explanation_describes_its_own_finding() {
+    use font_editor_core::check::{RuleCode, check_font_unicodes, check_glyph};
+    // 1. Every rule is really triggered by its glyph(s); C9 by a shared codepoint.
+    for code in t234_codes() {
+        if code == RuleCode::C9 {
+            let f = check_font_unicodes(&[("a".into(), Some('a')), ("b".into(), Some('a'))], &Default::default());
+            assert!(f.iter().any(|x| x.code == code), "C9 not raised");
+            continue;
+        }
+        for (i, g) in t234_glyphs(code).iter().enumerate() {
+            let found = check_glyph("x", g, &[]);
+            assert!(found.iter().any(|f| f.code == code), "{code:?} variant {i} not raised: {found:?}");
+        }
+    }
+    // 2. Text names its own finding and none of the other eight.
+    for en in [true, false] {
+        for c in 1..=9usize {
+            let txt = text::in_language(&format!("EXPLAIN_C{c}"), en);
+            for other in 1..=9usize {
+                let (ke, ki) = t234_keywords(other);
+                let kws = if en { ke } else { ki };
+                for kw in kws {
+                    if other == c {
+                        assert!(txt.contains(kw), "EXPLAIN_C{c} en={en} lacks '{kw}': {txt}");
+                    } else {
+                        assert!(!txt.contains(kw), "EXPLAIN_C{c} en={en} wrongly has C{other} keyword '{kw}': {txt}");
+                    }
+                }
+            }
+        }
+    }
+    // 3. C3..C8 are word for word the final text from 02-ARSITEKTUR 18.3.
+    for (key, en_txt, id_txt) in T234_EXACT {
+        assert_eq!(text::in_language(key, true), en_txt, "{key} EN");
+        assert_eq!(text::in_language(key, false), id_txt, "{key} ID");
+    }
+}
+
+fn t235_app_with(g: &font_editor_core::Glyph) -> EditorApp {
+    let mut app = EditorApp::default();
+    app.document.ensure_char('a'); // base for component variants
+    let name = app.document.ensure_char('A');
+    app.document.set_model(&name, g).unwrap();
+    app.open_glyph(name);
+    app
+}
+
+#[test]
+fn t235_run_checks_uses_the_same_names_as_the_panel() {
+    use font_editor_agent::{ExecutionPolicy, PermissionLevel, execute_tool};
+    use font_editor_core::check::RuleCode;
+    let pol = ExecutionPolicy { permission: PermissionLevel::AutoPro, pro: true, ui_blocked: false, tokens_used: 0, token_limit: 0 };
+    let keys = ["code", "contour", "fixable", "glyph", "id", "message_en", "message_id", "node", "pos", "severity"];
+    for code in t234_codes() {
+        if code == RuleCode::C9 {
+            // Duplicate codepoints cannot be created through the app (it refuses them);
+            // they only come from loaded files. C9 shares finding_messages and label(), so compare the names directly.
+            for en in [true, false] {
+                text::set_english(en);
+                assert_eq!(crate::check_ui::rule_label(code), code.label(en));
+            }
+            continue;
+        }
+        let mut app = t235_app_with(&t234_glyphs(code)[if code == RuleCode::C8 { 1 } else { 0 }]);
+        let out = execute_tool(&mut app, &pol, "run_checks", serde_json::json!({"codes": [code.as_str()]})).unwrap();
+        let list = out.result["findings"].as_array().expect("findings array");
+        assert!(!list.is_empty(), "{code:?} gave no finding through run_checks");
+        for f in list {
+            let mut got: Vec<&str> = f.as_object().unwrap().keys().map(String::as_str).collect();
+            got.sort();
+            assert_eq!(got, keys, "JSON keys changed");
+            for (en, field) in [(true, "message_en"), (false, "message_id")] {
+                text::set_english(en);
+                let panel = crate::check_ui::rule_label(code);
+                let msg = f[field].as_str().unwrap();
+                assert!(
+                    msg == panel || msg.starts_with(&format!("{panel}: ")),
+                    "{code:?} {field}: run_checks says '{msg}', panel says '{panel}'"
+                );
+            }
+        }
+    }
+    text::set_english(false);
+}
+
+#[test]
+fn t236_ask_ai_prompt_carries_code_name_and_explanation() {
+    for en in [true, false] {
+        text::set_english(en);
+        for code in t234_codes() {
+            let prompt = crate::ai_ui::explain_prompt(en, code.as_str(), 2, "glyph=A, width=600", "some detail");
+            assert!(prompt.contains(code.as_str()), "no code in prompt: {prompt}");
+            assert!(prompt.contains(crate::check_ui::rule_label(code)), "{code:?} en={en}: no name in prompt: {prompt}");
+            let expl = text::in_language(&format!("EXPLAIN_{}", code.as_str()), en);
+            assert!(prompt.contains(expl), "{code:?} en={en}: no explanation in prompt: {prompt}");
+            assert!(prompt.contains("glyph=A, width=600") && prompt.contains("some detail") && prompt.contains('2'));
+        }
+        // Unknown or empty code: old shape, no panic.
+        for bad in ["C99", "", "zz"] {
+            let p = crate::ai_ui::explain_prompt(en, bad, 1, "glyph=A", "d");
+            assert!(p.contains("glyph=A") && p.contains('d'));
+        }
+    }
+    text::set_english(false);
+}

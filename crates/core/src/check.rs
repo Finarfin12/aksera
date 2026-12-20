@@ -49,6 +49,30 @@ impl RuleCode {
         }
     }
 
+    /// Short finding name, the single source for the Check panel, the AI prompt and `run_checks`.
+    pub fn label(self, en: bool) -> &'static str {
+        match (self, en) {
+            (RuleCode::C1, false) => "Kontur terbuka",
+            (RuleCode::C1, true) => "Open contour",
+            (RuleCode::C2, false) => "Arah salah",
+            (RuleCode::C2, true) => "Wrong direction",
+            (RuleCode::C3, false) => "Titik ekstrem hilang",
+            (RuleCode::C3, true) => "Missing extrema",
+            (RuleCode::C4, false) => "Tumpang tindih",
+            (RuleCode::C4, true) => "Overlapping contours",
+            (RuleCode::C5, false) => "Kontur ganda",
+            (RuleCode::C5, true) => "Duplicate contour",
+            (RuleCode::C6, false) => "Kontur terlalu kecil",
+            (RuleCode::C6, true) => "Tiny contour",
+            (RuleCode::C7, false) => "Titik berlebih atau kembar",
+            (RuleCode::C7, true) => "Redundant or duplicate points",
+            (RuleCode::C8, false) => "Komponen bermasalah",
+            (RuleCode::C8, true) => "Problematic component",
+            (RuleCode::C9, false) => "Karakter ganda",
+            (RuleCode::C9, true) => "Duplicate character",
+        }
+    }
+
     pub fn severity(self) -> Severity {
         match self {
             RuleCode::C1 | RuleCode::C2 | RuleCode::C5 | RuleCode::C6 | RuleCode::C9 => {

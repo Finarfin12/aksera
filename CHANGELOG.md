@@ -1,3 +1,13 @@
+# 0.6.11, 2026-12-20
+
+- **The command search scrolls (`crates/app/src/commands.rs`):** the `Ctrl+K` list ran past the bottom of the window and could not be scrolled. The list now fits the window at any size and scrolls to the last command, while the title and the search field stay in place. New text and reopening the window go back to the top.
+- **Installed AI command-line apps are detected again (`crates/agent/src/providers.rs`):** the shipped preset file uses the format name `openai`, but the app only accepted `open_ai`, so the whole file was rejected without a message and both the command-line list and the provider presets were empty. Both names are accepted now, a missing or damaged preset file falls back to a built-in copy, and saved settings with an empty list are filled in. Commands you edited yourself are kept.
+- **Detection runs in the background and tells you what to do:** Settings shows that it is checking, selects the first ready app when the chosen one is not available, and explains the next step when none is ready. Common install folders are searched as well as PATH.
+- **Questions to Claude Code and Codex run reliably:** the question goes through standard input, so long and multi-line text arrives whole. Both run without tools or write access in an empty temporary folder, stop after three minutes, and show their own reason when they fail.
+- **The answer appears by itself (`crates/app/src/ai_ui.rs`):** a finished AI answer stayed hidden until the mouse moved or a key was pressed. The window now checks for it while it waits.
+- **Install the Aksera MCP server with one click (`crates/agent/src/mcp_install.rs`):** new buttons for Claude Desktop, Claude Code, and Codex. Other servers and settings in those apps stay as they are, the Claude Desktop settings file is backed up first, a damaged file is never overwritten, and clicking again is safe. The copy buttons are still there and now say "Copy".
+- **Tests:** T-238, T-239 (command search), T-241 to T-246 and T-249 (preset file, saved settings, command-line apps, MCP installation, settings screen, waiting answer). Plans 5j and 5k, PRD AC-71-1..4 and AC-72-1..6.
+
 # 0.6.10, 2026-12-20
 
 - **The "Jelaskan" / Explain texts in the Check panel now describe the finding you clicked (`strings/en|id/ui.json`):** C3, C5, C6 and C7 explained a different problem and C8 was wrong, and C4 did not mention a contour that crosses itself. EXPLAIN_C3..C8 are rewritten to match what each check really tests (C3 missing extreme points, C4 overlapping or self-crossing contours, C5 identical duplicate contour, C6 tiny contour, C7 duplicate or redundant point, C8 empty, doubled or scaled component). C1, C2 and C9 were already right and are untouched.

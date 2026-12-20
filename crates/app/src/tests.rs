@@ -208,6 +208,7 @@ fn t121_and_t122_cli_detect_and_provider_switch_reset() {
         command: "zztest-nonexistent-cli-xyz".into(),
         version_args: vec!["--version".into()],
         prompt_args: vec![],
+        prompt_stdin: false,
     }];
     let det = font_editor_agent::providers::detect_clis(&clis);
     assert_eq!(det.len(), 1);
@@ -1505,6 +1506,7 @@ fn t211_blocker_matrix() {
             command: "t66-cli".into(),
             version_args: vec![],
             prompt_args: vec![],
+            prompt_stdin: false,
         }];
         app.ai.config.active_cli_id = "t66-cli".into();
         app.ai.cli_detections = vec![CliDetection {
@@ -1604,7 +1606,7 @@ fn t215_spacing_in_cli_mode_is_refused_with_no_vision() {
     let (url, _c) = t66_counting_server();
     let mut app = t66_app_with_ready_byok(&url);
     app.ai.config.mode = AiEngineMode::Cli;
-    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![] }];
+    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: false }];
     app.ai.config.active_cli_id = "c".into();
     app.ai.cli_detections = vec![CliDetection { id: "c".into(), name: "c".into(), command: "c".into(), available: true, version: None }];
     app.request_spacing_critique();
@@ -2249,4 +2251,201 @@ fn t236_ask_ai_prompt_carries_code_name_and_explanation() {
         }
     }
     text::set_english(false);
+}
+
+// ---- 0.6.11: the command search list scrolls (T-238, T-239) ----
+
+/// One frame of the command search at `size`. Returns every painted text with
+/// its rectangle, only if it is inside its clip rectangle, plus the window rectangle.
+fn palette_frame(app: &mut EditorApp, ctx: &egui::Context, size: Vec2, time: f64, events: Vec<egui::Event>) -> (Vec<(String, Rect)>, Rect) {
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.command_overlays(ui.ctx()));
+    output.textures_delta.clear();
+    let mut texts = vec![];
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(t) = &clipped.shape {
+            let rect = t.visual_bounding_rect();
+            if clipped.clip_rect.expand(1.0).contains_rect(rect) {
+                texts.push((t.galley.text().to_owned(), rect));
+            }
+        }
+    }
+    let window = ctx.memory(|m| m.area_rect(egui::Id::unique("command-search"))).unwrap_or(Rect::NOTHING);
+    (texts, window)
+}
+
+fn palette_labels(app: &EditorApp) -> Vec<(&'static str, String)> {
+    commands::COMMANDS.iter().filter(|c| commands::available(c, app.stage.settings.pro))
+        .map(|c| (c.id, format!("{}   {}", commands::plain(c.key), c.shortcut))).collect()
+}
+
+fn wheel(at: Pos2, dy: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, source: egui::MouseWheelSource::Wheel, delta: Vec2::new(0.0, dy), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE },
+    ]
+}
+
+#[test]
+fn t238_command_search_fits_the_window_and_scrolls_to_the_last_command() {
+    for size in [Vec2::new(1920.0, 1080.0), Vec2::new(1366.0, 768.0), Vec2::new(900.0, 500.0)] {
+        let mut app = EditorApp::default();
+        app.stage.palette = true;
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut step = |app: &mut EditorApp, events| { time += 0.05; palette_frame(app, &ctx, size, time, events) };
+        for _ in 0..4 { step(&mut app, vec![]); }
+        let labels = palette_labels(&app);
+        let (_, last) = labels.last().unwrap().clone();
+        let (texts, window) = step(&mut app, vec![]);
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        assert!(screen.contains_rect(window), "{size:?}: window {window:?} leaves the screen");
+        assert!(texts.iter().any(|(t, _)| *t == labels[0].1), "{size:?}: first command not visible");
+        let title = text::SEARCH_COMMAND();
+        assert!(texts.iter().filter(|(t, _)| t == title).count() >= 2, "{size:?}: title or search field not visible");
+
+        for _ in 0..60 { step(&mut app, wheel(window.center(), -200.0)); }
+        for _ in 0..20 { step(&mut app, vec![]); }
+        let (texts, window) = step(&mut app, vec![]);
+        assert!(screen.contains_rect(window), "{size:?}: window {window:?} leaves the screen after scrolling");
+        assert!(texts.iter().any(|(t, r)| *t == last && screen.contains_rect(*r)), "{size:?}: last command '{last}' not reachable");
+        assert!(texts.iter().filter(|(t, _)| t == title).count() >= 2, "{size:?}: title or search field scrolled away");
+
+        // The last enabled command on screen takes a click.
+        let (id, rect) = labels.iter().rev()
+            .filter(|(id, _)| app.command_enabled(id))
+            .find_map(|(id, l)| texts.iter().find(|(t, _)| t == l).map(|(_, r)| (*id, *r)))
+            .expect("an enabled command is visible at the bottom");
+        let press = |pressed| egui::Event::PointerButton { pos: rect.center(), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        step(&mut app, vec![egui::Event::PointerMoved(rect.center())]);
+        step(&mut app, vec![press(true)]);
+        step(&mut app, vec![press(false)]);
+        assert!(!app.stage.palette, "{size:?}: click on '{id}' did not run it");
+    }
+}
+
+#[test]
+fn t239_command_search_returns_to_the_top_on_new_text_and_reopen() {
+    let size = Vec2::new(1366.0, 768.0);
+    let mut app = EditorApp::default();
+    app.stage.palette = true;
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    let mut step = |app: &mut EditorApp, events| { time += 0.05; palette_frame(app, &ctx, size, time, events) };
+    let shows = |texts: &[(String, Rect)], label: &str| texts.iter().any(|(t, _)| t == label);
+    let first = palette_labels(&app)[0].1.clone();
+    for _ in 0..4 { step(&mut app, vec![]); }
+    let to_bottom = |app: &mut EditorApp, step: &mut dyn FnMut(&mut EditorApp, Vec<egui::Event>) -> (Vec<(String, Rect)>, Rect)| {
+        for _ in 0..60 { step(app, wheel(Pos2::new(683.0, 400.0), -200.0)); }
+        for _ in 0..20 { step(app, vec![]); }
+        step(app, vec![]).0
+    };
+
+    let texts = to_bottom(&mut app, &mut step);
+    assert!(!shows(&texts, &first), "the list did not scroll");
+
+    // New text: results start at the top. "a" matches far more commands than fit.
+    step(&mut app, vec![egui::Event::Text("a".into())]);
+    assert_eq!(app.stage.query, "a");
+    for _ in 0..3 { step(&mut app, vec![]); }
+    let first_a = commands::COMMANDS.iter().filter(|c| commands::available(c, app.stage.settings.pro))
+        .find(|c| [true, false].iter().any(|en| text::in_language(c.key, *en).to_lowercase().contains('a')))
+        .map(|c| format!("{}   {}", commands::plain(c.key), c.shortcut)).unwrap();
+    assert!(shows(&step(&mut app, vec![]).0, &first_a), "results do not start at the top");
+
+    // Close at the bottom and reopen: top again.
+    to_bottom(&mut app, &mut step);
+    app.stage.palette = false;
+    for _ in 0..2 { step(&mut app, vec![]); }
+    app.stage.palette = true;
+    app.stage.query.clear();
+    for _ in 0..4 { step(&mut app, vec![]); }
+    assert!(shows(&step(&mut app, vec![]).0, &first), "reopened list does not start at the top");
+}
+
+#[test]
+fn t246_detection_result_selects_a_ready_cli_and_explains_an_empty_one() {
+    use font_editor_agent::providers::*;
+    let mut app = EditorApp::default();
+    app.ai.config = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+    app.ai.config.mode = AiEngineMode::Cli;
+    app.ai.cli_checked = true;
+    let ctx = egui::Context::default();
+    let found = |claude: bool, codex: bool| -> Vec<CliDetection> {
+        [("claude", claude), ("codex", codex)].iter().map(|(id, available)| CliDetection {
+            id: id.to_string(), name: id.to_string(), command: id.to_string(), available: *available, version: None,
+        }).collect()
+    };
+    fn collect(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => { out.push_str(&t.galley.job.text); out.push('\n'); }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let show = |app: &mut EditorApp| -> String {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 2000.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.poll_ai_background(&ui.ctx().clone());
+            app.ai_settings_ui(ui);
+        });
+        out.textures_delta.clear();
+        let mut all = String::new();
+        out.shapes.iter().for_each(|s| collect(&s.shape, &mut all));
+        all
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.ai.cli_rx = Some(rx);
+    let text_now = show(&mut app);
+    assert!(text_now.contains(text::get("AI_CLI_CHECKING")), "{text_now}");
+    assert!(!text_now.contains(text::get("AI_CLI_NONE")));
+
+    tx.send(found(false, false)).unwrap();
+    let text_now = show(&mut app);
+    assert!(text_now.contains(text::get("AI_CLI_NONE")), "{text_now}");
+    assert!(!app.ai_is_inapp_ready());
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.ai.cli_rx = Some(rx);
+    tx.send(found(false, true)).unwrap();
+    let text_now = show(&mut app);
+    assert_eq!(app.ai.config.active_cli_id, "codex");
+    assert!(app.ai_is_inapp_ready());
+    assert!(!text_now.contains(text::get("AI_CLI_NONE")));
+    for name in ["Claude Desktop", "Claude Code", "Codex"] {
+        assert!(text_now.contains(&text::get("AI_MCP_INSTALL").replace("{app}", name)), "{name}");
+    }
+}
+
+#[test]
+fn t249_a_waiting_ai_answer_wakes_the_window_by_itself() {
+    let mut app = EditorApp::default();
+    let ctx = egui::Context::default();
+    let wait = |app: &mut EditorApp| -> std::time::Duration {
+        let mut delay = std::time::Duration::MAX;
+        // The first frames of a context ask for a repaint on their own.
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.poll_ai_background(&ui.ctx().clone()));
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        delay
+    };
+    assert!(wait(&mut app) > std::time::Duration::from_secs(1), "idle app must not keep repainting");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.ai.bg_rx = Some(rx);
+    app.ai.tutor_busy = true;
+    assert!(wait(&mut app) <= std::time::Duration::from_millis(200), "no wake-up while waiting");
+
+    tx.send(ai_ui::BgTaskResult::TutorReady(Ok(("jawaban".into(), 0)))).unwrap();
+    wait(&mut app);
+    assert_eq!(app.ai.tutor_answer, "jawaban");
+    assert!(!app.ai.tutor_busy);
 }

@@ -42,10 +42,15 @@ impl EditorApp{
  "add_glyph"=>{self.stage.popup=Some("add");self.stage.error.clear();},"delete_glyph"=>self.stage.popup=Some("remove"),"accent"=>{self.stage.popup=Some("accent");self.stage.base=self.active_name.clone();self.stage.error.clear();},"rename"=>{self.stage.popup=Some("rename");self.stage.error.clear();},_=>{}}
  }
  pub fn command_overlays(&mut self,ctx:&egui::Context){
-  if self.stage.palette{let mut open=true;let ai_ready=self.ai_is_inapp_ready()&&self.ai.config.features.plan;egui::Window::new(text::SEARCH_COMMAND()).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,Vec2::new(0.,60.)).default_width(440.).show(ctx,|ui|{
+  if self.stage.palette{let mut open=true;let ai_ready=self.ai_is_inapp_ready()&&self.ai.config.features.plan;let window_id=egui::Id::unique("command-search");let just_opened=!ctx.memory(|m|m.areas().visible_last_frame(&egui::LayerId::new(egui::Order::Middle,window_id)));let top=60.;egui::Window::new(text::SEARCH_COMMAND()).id(window_id).title_bar(false).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_TOP,Vec2::new(0.,top)).default_width(440.).show(ctx,|ui|{
    if preferences::dialog_header(ui,text::SEARCH_COMMAND()){open=false;}
    let hint=if ai_ready{text::get("AI_ASK_PLAN")}else{text::SEARCH_COMMAND()};
-   let response=ui.add(egui::TextEdit::singleline(&mut self.stage.query).desired_width(f32::INFINITY).hint_text(hint));if self.stage.query.is_empty(){response.request_focus();}let q=self.stage.query.to_lowercase();let mut clicked=None;let mut matched=0usize;for c in COMMANDS.iter().filter(|c|available(c,self.stage.settings.pro)){let id=text::in_language(c.key,false);let en=text::in_language(c.key,true);if q.is_empty()||id.to_lowercase().contains(&q)||en.to_lowercase().contains(&q){matched+=1;if ui.add_enabled(self.command_enabled(c.id),egui::Button::new(format!("{}   {}",plain(c.key),c.shortcut))).clicked(){clicked=Some(c.id);}}}
+   let response=ui.add(egui::TextEdit::singleline(&mut self.stage.query).desired_width(f32::INFINITY).hint_text(hint));if self.stage.query.is_empty(){response.request_focus();}
+   // The title and search field stay put; everything below scrolls inside the space left on screen.
+   let frame=ui.spacing().window_margin.sum().y+2.*ui.visuals().window_stroke.width;let room=(ctx.content_rect().height()-top-24.-frame-ui.min_rect().height()-ui.spacing().item_spacing.y).max(80.);
+   let mut list=egui::ScrollArea::vertical().auto_shrink([false,true]).max_height(room);if just_opened||response.changed(){list=list.vertical_scroll_offset(0.);}
+   list.show(ui,|ui|{
+   let q=self.stage.query.to_lowercase();let mut clicked=None;let mut matched=0usize;for c in COMMANDS.iter().filter(|c|available(c,self.stage.settings.pro)){let id=text::in_language(c.key,false);let en=text::in_language(c.key,true);if q.is_empty()||id.to_lowercase().contains(&q)||en.to_lowercase().contains(&q){matched+=1;if ui.add_enabled(self.command_enabled(c.id),egui::Button::new(format!("{}   {}",plain(c.key),c.shortcut))).clicked(){clicked=Some(c.id);}}}
    if ai_ready && !self.stage.query.trim().is_empty() && (matched==0 || self.stage.query.trim().contains(' ')) {
        ui.separator();
        if ui.add_enabled(!self.ai.plan_busy, egui::Button::new(format!("{} {}", ico::SPARKLE, text::get("AI_PLAN_TITLE")))).clicked() {
@@ -74,6 +79,7 @@ impl EditorApp{
        });
    }
    if let Some(id)=clicked{self.stage.palette=false;self.dispatch(id);}
+   });
   });if !open{self.stage.palette=false;}}
   if let Some(id)=self.stage.help{let c=command(id);let position=if id=="about"{ctx.content_rect().center()-Vec2::new(190.,130.)}else{let p=ctx.pointer_hover_pos().unwrap_or(ctx.content_rect().center());Pos2::new(p.x.min(ctx.content_rect().right()-330.),p.y.min(ctx.content_rect().bottom()-150.))};let mut open=true;let title=if id=="about"{text::get("ABOUT")}else{text::QUICK_HELP()};egui::Window::new(title).id(egui::Id::unique("quick-help")).title_bar(false).default_pos(position).default_width(if id=="about"{380.}else{300.}).collapsible(false).show(ctx,|ui|{if preferences::dialog_header(ui,title){open=false;}if id=="about"{brand::long_logo(ui,self.dark,320.);ui.add_space(6.);ui.label(text::get(c.help));ui.small(format!("Aksera {}",env!("CARGO_PKG_VERSION")));}else{ui.strong(plain(c.key));ui.monospace(c.shortcut);ui.label(if id=="save"&&!self.stage.settings_error.is_empty(){self.stage.settings_error.as_str()}else{text::get(c.help)});}});if !open{self.stage.help=None;}}
  }

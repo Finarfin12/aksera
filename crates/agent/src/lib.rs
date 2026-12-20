@@ -1,4 +1,5 @@
 pub mod keyring_store;
+pub mod mcp_install;
 pub mod providers;
 pub mod render;
 

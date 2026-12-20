@@ -52,6 +52,7 @@ pub(crate) enum BgTaskResult {
     TutorReady(Result<(String, u64), String>),
     CritiqueReady(Result<(String, Vec<SpacingSuggestion>, u64), String>),
     ExplainReady(Result<(String, u64), String>),
+    AssistReady { draft_id: u64, kind: crate::ai_drafts::DraftKind, result: Result<(String, u64), String> },
 }
 
 pub struct AiState {
@@ -109,6 +110,7 @@ pub struct AiState {
     pub explain_busy: bool,
     pub explain_answer: String,
     pub explain_notice_shown: bool,
+    pub assist_busy: bool,
 
     pub(crate) bg_rx: Option<mpsc::Receiver<BgTaskResult>>,
 }
@@ -159,6 +161,7 @@ impl Default for AiState {
             explain_busy: false,
             explain_answer: String::new(),
             explain_notice_shown: false,
+            assist_busy: false,
             bg_rx: None,
         }
     }
@@ -326,6 +329,7 @@ impl EditorApp {
             || self.ai.tutor_busy
             || self.ai.critique_busy
             || self.ai.explain_busy
+            || self.ai.assist_busy
             || self.ai.test_busy
             || self.photo.free_ai_busy
     }
@@ -486,6 +490,10 @@ impl EditorApp {
                             self.ai.critique_text = e;
                         }
                     }
+                    keep = false;
+                }
+                BgTaskResult::AssistReady { draft_id, kind, result } => {
+                    self.assist_receive(draft_id, kind, result);
                     keep = false;
                 }
                 BgTaskResult::ExplainReady(res) => {
@@ -979,6 +987,8 @@ impl EditorApp {
             (AiFeature::SpacingFeedback, "AI_FEAT_SPACING_NAME", "AI_FEAT_SPACING_DESC", "AI_FEAT_SPACING_USE"),
             (AiFeature::ExplainFinding, "AI_FEAT_EXPLAIN_NAME", "AI_FEAT_EXPLAIN_DESC", "AI_FEAT_EXPLAIN_USE"),
             (AiFeature::PhotoGuess, "AI_FEAT_PHOTO_NAME", "AI_FEAT_PHOTO_DESC", "AI_FEAT_PHOTO_USE"),
+            (AiFeature::Consistency, "AI_FEAT_CONSIST_NAME", "AI_FEAT_CONSIST_DESC", "AI_FEAT_CONSIST_USE"),
+            (AiFeature::Kerning, "AI_FEAT_KERN_NAME", "AI_FEAT_KERN_DESC", "AI_FEAT_KERN_USE"),
         ] {
             ui.add_space(4.0);
             let mut on = self.ai.config.features.is_on(f);

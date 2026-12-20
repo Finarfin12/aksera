@@ -2449,3 +2449,312 @@ fn t249_a_waiting_ai_answer_wakes_the_window_by_itself() {
     assert_eq!(app.ai.tutor_answer, "jawaban");
     assert!(!app.ai.tutor_busy);
 }
+
+// ---------------------------------------------------------------------------
+// P1: safe draft cycle for style consistency (F2) and one-click kerning (F3).
+// ---------------------------------------------------------------------------
+mod p1_assist {
+    use super::*;
+    use crate::ai_drafts::DraftKind;
+    use font_editor_core::{rectangle, Glyph};
+    use font_editor_agent::providers::*;
+
+    fn boxg(x0: f64, y0: f64, x1: f64, y1: f64, w: f64) -> Glyph {
+        Glyph { contours: vec![rectangle((x0, y0).into(), (x1, y1).into())], width: w, ..Default::default() }
+    }
+
+    /// H I L E sit on the baseline at 700; T is shifted up by 40 (a real, safely fixable violation).
+    fn app_with_fixture() -> EditorApp {
+        let mut app = EditorApp::default();
+        let list = [
+            ('H', boxg(60.0, 0.0, 440.0, 700.0, 500.0)),
+            ('I', boxg(60.0, 0.0, 160.0, 700.0, 220.0)),
+            ('L', boxg(60.0, 0.0, 380.0, 700.0, 440.0)),
+            ('E', boxg(60.0, 0.0, 400.0, 700.0, 460.0)),
+            ('T', boxg(30.0, 40.0, 470.0, 740.0, 500.0)),
+        ];
+        for (ch, g) in list {
+            let n = app.document.ensure_char(ch);
+            app.document.set_model(&n, &g).unwrap();
+        }
+        app.spacing.text = "HIL".into();
+        app
+    }
+
+    fn snapshot(app: &EditorApp) -> (Vec<(String, u64)>, String) {
+        let mut names = app.document.names();
+        names.sort();
+        let g = names
+            .into_iter()
+            .filter_map(|n| app.get_named_glyph_model(&n).map(|m| (n, crate::spacing::glyph_fingerprint(&m))))
+            .collect();
+        (g, format!("{:?}", app.spacing.kern_model))
+    }
+
+    fn ready_cli(app: &mut EditorApp) {
+        app.ai.config = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.cli_checked = true;
+        let id = app.ai.config.active_cli().map(|c| c.id.clone()).expect("a CLI preset");
+        app.ai.cli_detections = vec![CliDetection { id: id.clone(), name: id.clone(), command: id, available: true, version: None }];
+    }
+
+    #[test]
+    fn t_f3a_kerning_draft_matches_the_local_engine_and_preview_changes_nothing() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        let before = snapshot(&app);
+        app.assist_build_draft(DraftKind::Kerning);
+        let d = app.assist.draft.clone().unwrap();
+        assert!(!d.proposals.is_empty());
+        let upm = app.document.upm();
+        for p in d.proposals.iter().filter(|p| p.applicable()) {
+            let l = app.get_named_glyph_model(&p.left).unwrap();
+            let r = app.get_named_glyph_model(&p.right).unwrap();
+            let ignore = if app.stage.settings.pro { app.spacing.kern_ignore_below } else { 0 };
+            let expect = font_editor_core::kern_to_gap(&l, &r, p.old_value, app.spacing.kern_target, ignore, upm);
+            assert_eq!(Some(p.new_value), expect, "{} {}", p.left, p.right);
+        }
+        assert_eq!(before, snapshot(&app), "building a draft must not touch the font");
+        assert!(app.spacing.past.is_empty());
+    }
+
+    #[test]
+    fn t_f3b_subset_apply_and_one_undo_restores_everything() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        let n_ok = app.assist.draft.as_ref().unwrap().proposals.iter().filter(|p| p.applicable()).count();
+        assert!(n_ok >= 2, "need two pairs for a subset test, got {n_ok}");
+        // Keep only the first applicable pair.
+        {
+            let d = app.assist.draft.as_mut().unwrap();
+            let mut seen = false;
+            for (p, s) in d.proposals.iter().zip(d.selected.iter_mut()) {
+                *s = p.applicable() && !seen;
+                if p.applicable() {
+                    seen = true;
+                }
+            }
+        }
+        let first = app.assist.draft.as_ref().unwrap().proposals.iter().find(|p| p.applicable()).cloned().unwrap();
+        let before = snapshot(&app);
+        let changed = app.assist_apply().unwrap();
+        assert_eq!(changed, 1);
+        assert_ne!(before, snapshot(&app));
+        let got = app.spacing.kern_model.resolve(&first.left, &first.right).value;
+        assert_eq!(got, first.new_value);
+        assert_eq!(app.spacing.past.len(), 1, "exactly one undo step");
+        assert!(app.undo_spacing());
+        assert_eq!(before, snapshot(&app), "one undo restores the state before Apply");
+    }
+
+    #[test]
+    fn t_f3c_apply_with_nothing_selected_fails_closed() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        for s in app.assist.draft.as_mut().unwrap().selected.iter_mut() {
+            *s = false;
+        }
+        let before = snapshot(&app);
+        assert!(app.assist_apply().is_err());
+        assert_eq!(before, snapshot(&app));
+        assert!(app.spacing.past.is_empty());
+    }
+
+    #[test]
+    fn t_f2_consistency_flags_the_tall_t_and_apply_is_one_undo() {
+        let mut app = app_with_fixture();
+        app.assist_build_draft(DraftKind::Consistency);
+        let d = app.assist.draft.clone().unwrap();
+        let t = d.findings.iter().find(|f| f.glyph == "T" && f.metric == font_editor_core::consistency::Metric::Top);
+        let t = t.expect("T top finding");
+        assert!(t.value > t.reference_value);
+        let before = snapshot(&app);
+        // Preview only: nothing changed yet.
+        assert_eq!(before, snapshot(&app));
+        let n = app.assist_apply().unwrap_or_else(|e| panic!("apply: {e}; findings={:?} sel={:?}", d.findings.iter().map(|f| (f.glyph.clone(), f.fix.is_some(), f.severity)).collect::<Vec<_>>(), d.selected));
+        assert!(n >= 1);
+        let top = app.get_named_glyph_model("T").unwrap().bounds().unwrap().y1;
+        assert!((top - 700.0).abs() < 1.0, "T top is now {top}");
+        assert_eq!(app.spacing.past.len(), 1);
+        assert!(app.undo_spacing());
+        assert_eq!(before, snapshot(&app));
+    }
+
+    #[test]
+    fn t_x1_unusable_answers_never_change_the_font() {
+        for bad in ["", "not json at all", "{\"unrelated\": 1}", &"x".repeat(70_000)] {
+            let mut app = app_with_fixture();
+            app.spacing.kern_scope = 1;
+            ready_cli(&mut app);
+            app.assist_build_draft(DraftKind::Kerning);
+            let before = snapshot(&app);
+            app.assist.mock_answer = Some(Ok((bad.to_string(), 0)).map(|(t, _)| t));
+            let ctx = egui::Context::default();
+            app.assist_request_ai(&ctx);
+            app.poll_ai_background(&ctx);
+            let d = app.assist.draft.as_ref().unwrap();
+            assert!(!d.ai_running);
+            assert!(!d.ai_error.is_empty(), "error shown for {:?}", &bad[..bad.len().min(20)]);
+            assert_eq!(before, snapshot(&app));
+        }
+    }
+
+    #[test]
+    fn t_x2_failed_request_and_cancel_leave_the_draft_and_font_alone() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        ready_cli(&mut app);
+        app.assist_build_draft(DraftKind::Kerning);
+        let before = snapshot(&app);
+        app.assist.mock_answer = Some(Err("network down".into()));
+        let ctx = egui::Context::default();
+        app.assist_request_ai(&ctx);
+        app.poll_ai_background(&ctx);
+        assert_eq!(app.assist.draft.as_ref().unwrap().ai_error, "network down");
+        assert!(!app.ai.assist_busy);
+        // Cancel while running: the late answer is dropped.
+        app.assist.mock_answer = Some(Ok("{}".into()));
+        app.assist_request_ai(&ctx);
+        assert!(app.ai.assist_busy);
+        app.assist_cancel_ai();
+        assert!(!app.ai.assist_busy);
+        app.poll_ai_background(&ctx);
+        assert_eq!(before, snapshot(&app));
+        assert!(app.assist.draft.as_ref().unwrap().ai_summary.is_empty());
+    }
+
+    #[test]
+    fn t_x3_stale_draft_is_rejected() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        assert!(!app.assist_draft_is_stale());
+        // The user edits a glyph after the draft was made.
+        let n = app.document.find_char('H').unwrap();
+        app.document.set_model(&n, &boxg(80.0, 0.0, 420.0, 700.0, 500.0)).unwrap();
+        app.set_named_glyph_model(&n, boxg(80.0, 0.0, 420.0, 700.0, 500.0));
+        assert!(app.assist_draft_is_stale());
+        let before = snapshot(&app);
+        assert!(app.assist_apply().is_err());
+        assert_eq!(before, snapshot(&app));
+        assert!(app.spacing.past.is_empty());
+        // Kerning edits also invalidate the draft.
+        app.assist_build_draft(DraftKind::Kerning);
+        let b = app.spacing.kern_model.clone();
+        let mut a = b.clone();
+        a.set_effective("H", "I", 40, app.document.upm()).unwrap(); assert_ne!(a, b);
+        app.spacing.kern_model = a.clone();
+        app.record_spacing_kern_edit(b, a);
+        assert!(app.assist_draft_is_stale());
+    }
+
+    #[test]
+    fn t_x4_payload_holds_only_the_selected_context() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 0;
+        app.spacing.selected_pair = Some(0); // H + I only
+        app.path = "C:/Users/secret-name/Private Font.ufo".into();
+        app.assist_build_draft(DraftKind::Kerning);
+        let (prompt, asked) = app.assist_prompt_and_asked().unwrap();
+        assert_eq!(asked, vec![("H".to_string(), "I".to_string())]);
+        assert!(!prompt.contains("secret-name") && !prompt.contains("Private Font"));
+        assert!(!prompt.contains("\"E\"") && !prompt.contains("\"T\""), "unselected glyphs stay out");
+        assert!(prompt.matches("<data>").count() >= 1);
+    }
+
+    #[test]
+    fn t_x5_answer_is_polled_into_the_draft_without_input_and_without_auto_apply() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        ready_cli(&mut app);
+        // Even in AutoPro the draft is never applied by itself.
+        app.assist_build_draft(DraftKind::Kerning);
+        let before = snapshot(&app);
+        let id = app.assist.draft.as_ref().unwrap().id;
+        let first = app.assist.draft.as_ref().unwrap().proposals.iter().find(|p| p.applicable()).cloned().unwrap();
+        let answer = format!(
+            "{{\"summary\":\"HI looks tight\",\"order\":[[\"{}\",\"{}\"]],\"notes\":[{{\"left\":\"{}\",\"right\":\"{}\",\"note\":\"gap is small\",\"new_value\":99999}}]}}",
+            first.left, first.right, first.left, first.right
+        );
+        app.assist.mock_answer = Some(Ok(answer));
+        let ctx = egui::Context::default();
+        app.assist_request_ai(&ctx);
+        assert!(app.assist.draft.as_ref().unwrap().ai_running);
+        // One poll, no pointer or key event involved.
+        app.poll_ai_background(&ctx);
+        let d = app.assist.draft.as_ref().unwrap();
+        assert_eq!(d.id, id);
+        assert!(!d.ai_running);
+        assert_eq!(before, snapshot(&app), "AI answer never applies anything");
+        let p = d.proposals.iter().find(|p| p.key == first.key).unwrap();
+        assert_eq!(p.new_value, first.new_value, "AI numbers are ignored");
+    }
+
+    #[test]
+    fn late_answer_for_a_replaced_draft_is_dropped() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        let old = app.assist.draft.as_ref().unwrap().id;
+        app.assist_build_draft(DraftKind::Kerning);
+        let new = app.assist.draft.as_ref().unwrap().id;
+        assert_ne!(old, new);
+        app.assist_receive(old, DraftKind::Kerning, Ok(("{\"summary\":\"old\"}".into(), 0)));
+        assert!(app.assist.draft.as_ref().unwrap().ai_summary.is_empty());
+    }
+
+    #[test]
+    fn no_ai_configured_gives_a_hint_but_the_local_draft_still_works() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        let ctx = egui::Context::default();
+        app.assist_request_ai(&ctx);
+        let d = app.assist.draft.as_ref().unwrap();
+        assert!(!d.ai_error.is_empty());
+        assert!(!d.proposals.is_empty());
+        assert!(!app.ai.assist_busy);
+    }
+
+    #[test]
+    fn ui_text_exists_in_both_languages() {
+        for k in ["ASSIST_APPLIED", "ASSIST_STALE", "ASSIST_NONE_SELECTED", "ASSIST_APPLY_FAILED", "ASSIST_NOTHING_TO_SEND"] {
+            let en = text::in_language(k, true);
+            let id = text::in_language(k, false);
+            assert!(!en.is_empty() && !id.is_empty(), "{k}");
+            assert_ne!(en, id, "{k} should be translated");
+        }
+    }
+
+    /// Writes the QA fixture project. Run by hand:
+    /// `AKSERA_FIXTURE_OUT=<dir>/ZZTest-ai-p1.ufo cargo test -p font-editor-app write_qa_fixture -- --ignored`
+    #[test]
+    #[ignore]
+    fn write_qa_fixture() {
+        let Some(out) = std::env::var_os("AKSERA_FIXTURE_OUT") else { return };
+        let mut app = EditorApp::default();
+        let tri = |w: f64, up: bool| {
+            let pts: [(f64, f64); 3] = if up { [(20.0, 0.0), (w - 20.0, 0.0), (w / 2.0, 700.0)] } else { [(20.0, 700.0), (w - 20.0, 700.0), (w / 2.0, 0.0)] };
+            let nodes = pts.iter().map(|p| font_editor_core::Node::corner((*p).into())).collect();
+            Glyph { contours: vec![font_editor_core::Contour { nodes, closed: true }], width: w, ..Default::default() }
+        };
+        let list = [
+            ('H', boxg(60.0, 0.0, 440.0, 700.0, 500.0)),
+            ('I', boxg(60.0, 0.0, 160.0, 700.0, 220.0)),
+            ('L', boxg(60.0, 0.0, 380.0, 700.0, 440.0)),
+            ('E', boxg(60.0, 0.0, 400.0, 700.0, 460.0)),
+            ('F', boxg(60.0, 0.0, 380.0, 700.0, 440.0)),
+            ('T', boxg(30.0, 40.0, 470.0, 740.0, 500.0)),
+            ('A', tri(560.0, true)),
+            ('V', tri(560.0, false)),
+        ];
+        for (ch, g) in list {
+            let n = app.document.ensure_char(ch);
+            app.document.set_model(&n, &g).unwrap();
+        }
+        app.document.save_project(std::path::Path::new(&out)).unwrap();
+    }
+}

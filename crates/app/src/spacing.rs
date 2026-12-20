@@ -116,7 +116,7 @@ impl Default for SpacingState {
     }
 }
 
-fn glyph_fingerprint(g: &Glyph) -> u64 {
+pub(crate) fn glyph_fingerprint(g: &Glyph) -> u64 {
     let mut h = DefaultHasher::new();
     g.width.to_bits().hash(&mut h);
     g.contours.len().hash(&mut h);

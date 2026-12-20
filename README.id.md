@@ -1,6 +1,6 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.6.4
+# Aksera 0.7.0
 
 Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui.
 
@@ -77,6 +77,7 @@ Buka **Pengaturan Windows > Aplikasi > Aplikasi terpasang**, pilih **Aksera**, l
   - **Teks Jelaskan sesuai temuan (`0.6.10`):** di panel Periksa, **Jelaskan** untuk C3, C5, C6, C7, dan C8 dulu menerangkan masalah lain, dan C4 tidak menyebut kontur yang memotong dirinya sendiri. Kini tiap teks menjelaskan hal yang diperiksa aturannya sendiri, dalam bahasa Inggris dan Indonesia. Panel dan alat `run_checks` memakai satu nama per aturan, dan **Tanya AI** tentang satu temuan mengirim kode, nama, dan penjelasannya. Aturan periksa, Perbaiki, dan skema alat tidak berubah.
   - **Pencarian perintah bisa digulir (`0.6.11`):** daftar `Ctrl+K` muat di jendela ukuran apa pun dan bisa digulir sampai perintah terakhir, sedangkan judul dan kolom cari tetap di tempat.
   - **CLI AI terdeteksi dan MCP terpasang sekali klik (`0.6.11`):** Claude Code dan Codex diperiksa di latar belakang dan yang siap pertama langsung dipilih; bila belum ada yang siap, **Pengaturan › AI** memberi tahu langkah berikutnya. **Pasang ke Claude Desktop**, **Pasang ke Claude Code**, dan **Pasang ke Codex** mendaftarkan Aksera di aplikasi itu tanpa menyentuh pengaturan lainnya.
+  - **Cek konsistensi gaya dan kerning sekali klik, sebagai draf aman (`0.7.0`):** di dock **Spasi**, **Cek konsistensi** membandingkan glyph dalam keluarga bentuk yang sama (misalnya kapital rata, huruf kecil bulat, ascender) dengan huruf acuan yang Anda ketik atau median keluarga, dan **Kerning pasangan** mengusulkan kerning untuk pasangan terpilih, pasangan di teks pratinjau, atau semua pasangan. Semua angka dihitung lokal oleh mesin yang sama dengan **Kerning ke jarak**; AI hanya menjelaskan dan mengurutkan, dan angka dari AI diabaikan. Draf membuka jendela dengan pratinjau outline sebelum/sesudah per baris, apa yang akan berubah, dan alasan baris dilewati. Centang baris yang diinginkan lalu tekan **Terapkan**. Tidak ada yang berubah sebelum itu, termasuk saat Auto di Pro, dan draf yang dibuat sebelum ada edit lain ditolak karena kedaluwarsa. Terapkan berlaku semua-atau-tidak-sama-sekali dan satu langkah undo. Bertanya ke AI itu opsional, bisa dibatalkan, hanya mengirim temuan atau pasangan dengan nilai lama dan baru (tanpa outline, tanpa path file), dan tiap fitur punya sakelar sendiri di **Pengaturan › AI**. Baris tanpa perbaikan otomatis yang aman, misalnya glyph yang hanya terlalu tinggi, ditampilkan tetapi tidak diubah.
   - **Halaman landing tanpa "UFO" dan dengan tangkapan layar asli (hanya web, tanpa versi aplikasi baru):** halaman publik tidak lagi memakai kata "UFO" di teks, deskripsi gambar, maupun metadata, dan empat gambar alurnya (gambar, periksa, impor, ekspor) adalah tangkapan asli Aksera `0.6.9` dengan teks contoh `The quick brown fox jumps over the lazy dog.`
 - Huruf panduan dibaca saat runtime dari Segoe UI atau Arial di Windows. Berkas font sistem tidak dibundel atau disalin ke proyek.
 

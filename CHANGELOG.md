@@ -1,3 +1,12 @@
+# 0.7.0, 2026-12-21
+
+- **Style-consistency check as a safe draft (`crates/core/src/consistency.rs`, `crates/app/src/ai_drafts.rs`, `crates/app/src/ai_assist_ui.rs`):** **Spacing dock › Check consistency** measures glyphs locally (top and bottom edge, slant, and width inside hand-picked groups) and compares each with a reference letter or the family median. Rows are either a numeric violation (beyond tolerance) or a visual suspicion. Only a safe fix is offered: a shift when both edges moved equally, or a slant correction on a closed shape. Anything else is listed without a fix.
+- **One-click kerning as a safe draft (`crates/core/src/kerning_draft.rs`):** **Spacing dock › Kern pairs** builds proposals for the selected pair, the pairs in the preview text, or all pairs with the same `kern_to_gap` engine as Kern to distance. Skipped rows say why (missing glyph, no shape, group name, no change, group conflict). Group changes show how many other pairs move too.
+- **Draft cycle:** build locally, preview before/after, choose a subset, then press **Apply**. Nothing is written before Apply, also when AI permission is Auto in Pro. A draft made before another edit is rejected as out of date. Apply is all-or-nothing and is one undo step. Cancel, a failed or unusable AI answer, and closing the window leave the font as it was.
+- **Optional AI explanation (`crates/agent/src/assistance.rs`):** the AI only explains and orders rows. Its numbers are ignored, unknown pairs are dropped, answers are capped at 64 KB and tolerate code fences. The request sends only the findings or pairs with old and new values (no outlines, no file paths). It can be cancelled, a late answer for a replaced draft is dropped, and the answer shows without moving the mouse. Two new switches in **Settings › AI** (Consistency, Kerning); the feature count is now seven.
+- **Version baseline:** includes the 0.6.11 fixes (command search scroll, command-line app detection, MCP install, AI answer repaint) as a separate commit.
+- **Tests:** 13 core tests, 6 parser tests and 12 app tests (T-F2, T-F3a/b/c, T-X1..X5, stale and late-answer cases, strings in both languages).
+
 # 0.6.11, 2026-12-20
 
 - **The command search scrolls (`crates/app/src/commands.rs`):** the `Ctrl+K` list ran past the bottom of the window and could not be scrolled. The list now fits the window at any size and scrolls to the last command, while the title and the search field stay in place. New text and reopening the window go back to the top.

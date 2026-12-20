@@ -1,3 +1,10 @@
+# 0.6.10, 2026-12-20
+
+- **The "Jelaskan" / Explain texts in the Check panel now describe the finding you clicked (`strings/en|id/ui.json`):** C3, C5, C6 and C7 explained a different problem and C8 was wrong, and C4 did not mention a contour that crosses itself. EXPLAIN_C3..C8 are rewritten to match what each check really tests (C3 missing extreme points, C4 overlapping or self-crossing contours, C5 identical duplicate contour, C6 tiny contour, C7 duplicate or redundant point, C8 empty, doubled or scaled component). C1, C2 and C9 were already right and are untouched.
+- **One name per check (`RuleCode::label` in `crates/core/src/check.rs`):** the Check panel and the agent tool `run_checks` now take the rule name from the same place, so "C3" no longer has one name in the panel and another in the tool output. The check rules, severities, the Fix behavior, the JSON keys and the tool schema are unchanged.
+- **Ask AI about a finding sends more (`explain_prompt` in `crates/app/src/ai_ui.rs`):** the prompt now carries the code, the rule name and the explanation text, not only the code. Unknown codes keep the short form.
+- **Tests:** T-234 (each explanation names its own finding and none of the other eight; C3..C8 word for word), T-235 (panel and `run_checks` use the same names, JSON keys unchanged), T-236 (prompt carries code, name and explanation, tested offline). Plan 5i and PRD AC-70-1..4.
+
 # 0.6.9, 2026-12-18
 
 - **Error messages from the font libraries no longer say "UFO" (`crates/io/src/lib.rs`):** a failed Open, Save, Recover, Import or Export could still show the library's own wording ("cannot access UFO package", "failed to load UFO ..."). One function (`lib_error`) now rewrites every such message before it is shown, replacing the word with "project" ("proyek" in Indonesian). It is used by Open, Save, recovery of an interrupted save, the compile check, font import and TTF export. Your folder locations are never touched, so a `.ufo` suffix or a folder name containing the word stays as it is.

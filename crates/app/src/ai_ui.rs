@@ -1297,11 +1297,7 @@ impl EditorApp {
         let provider = self.ai.config.active_provider().cloned();
         let cli = self.ai.config.active_cli().cloned();
         let en = text::english();
-        let prompt = if en {
-            format!("Explain check finding {code} (count {count}) on {glyph_data}. Detail: {detail}. Give concise practical advice.")
-        } else {
-            format!("Jelaskan temuan periksa {code} (jumlah {count}) pada {glyph_data}. Rincian: {detail}. Beri saran praktis singkat.")
-        };
+        let prompt = explain_prompt(en, code, count, &glyph_data, detail);
         let (tx, rx) = mpsc::channel();
         self.ai.bg_rx = Some(rx);
         self.ai.explain_busy = true;
@@ -1363,6 +1359,30 @@ impl EditorApp {
         if !open {
             self.ai.critique_open = false;
         }
+    }
+}
+
+/// Builds the "Ask AI" prompt for one check finding. Pure: no network, no state.
+/// Known codes also carry the finding name and the same explanation the panel shows,
+/// so the AI does not have to guess what "C3" means. Unknown codes keep the short form.
+pub fn explain_prompt(en: bool, code: &str, count: usize, glyph_data: &str, detail: &str) -> String {
+    if let Some(rule) = font_editor_core::check::RuleCode::from_code(code) {
+        let name = rule.label(en);
+        let meaning = text::in_language(&format!("EXPLAIN_{}", rule.as_str()), en);
+        return if en {
+            format!(
+                "Explain check finding {code}, \"{name}\" (count {count}) on {glyph_data}.\nWhat the check means:\n{meaning}\nDetail: {detail}.\nGive concise practical advice."
+            )
+        } else {
+            format!(
+                "Jelaskan temuan periksa {code}, \"{name}\" (jumlah {count}) pada {glyph_data}.\nArti temuan:\n{meaning}\nRincian: {detail}.\nBeri saran praktis singkat."
+            )
+        };
+    }
+    if en {
+        format!("Explain check finding {code} (count {count}) on {glyph_data}. Detail: {detail}. Give concise practical advice.")
+    } else {
+        format!("Jelaskan temuan periksa {code} (jumlah {count}) pada {glyph_data}. Rincian: {detail}. Beri saran praktis singkat.")
     }
 }
 

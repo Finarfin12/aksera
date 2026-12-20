@@ -877,17 +877,7 @@ fn collect_host_findings(
 }
 
 fn finding_messages(code: RuleCode, detail: &str) -> (String, String) {
-    let (id_base, en_base) = match code {
-        RuleCode::C1 => ("Kontur terbuka", "Open contour"),
-        RuleCode::C2 => ("Arah kontur terbalik", "Reversed contour winding"),
-        RuleCode::C3 => ("Kontur berpotongan", "Self-intersecting contour"),
-        RuleCode::C4 => ("Kontur bertumpuk", "Overlapping contours"),
-        RuleCode::C5 => ("Kurva ekstrem hilang", "Missing curve extremum"),
-        RuleCode::C6 => ("Titik berdempet", "Zero-length segment"),
-        RuleCode::C7 => ("Pegangan terlipat", "Collinear handle foldback"),
-        RuleCode::C8 => ("Komponen bermasalah", "Problematic component"),
-        RuleCode::C9 => ("Unicode ganda", "Duplicate Unicode"),
-    };
+    let (id_base, en_base) = (code.label(false), code.label(true));
     if detail.is_empty() {
         (id_base.to_string(), en_base.to_string())
     } else {

@@ -17,6 +17,8 @@ pub mod boolean;
 pub mod check;
 pub mod consistency;
 pub mod kerning_draft;
+pub mod release_package;
+pub mod style_intent;
 pub mod cleanup;
 pub mod freehand;
 pub mod style;

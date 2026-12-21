@@ -354,6 +354,20 @@ impl EditorApp {
         if apply_btn.clicked() {
             self.apply_style_to_scope();
         }
+        if ui
+            .add_enabled(
+                !self.glyph.contours.is_empty() || self.style.scope > 0,
+                egui::Button::new(format!(
+                    "{}  {}",
+                    ico::TEXT_AA,
+                    if en { "Describe style with a sentence" } else { "Jelaskan gaya dengan kalimat" }
+                ))
+                .min_size(Vec2::new(ui.available_width(), 26.0)),
+            )
+            .clicked()
+        {
+            self.p2_open_style(self.style.scope);
+        }
 
         ui.separator();
         ui.strong(if en { "Background sketch" } else { "Sketsa latar" });

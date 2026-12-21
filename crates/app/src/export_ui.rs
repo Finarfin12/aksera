@@ -812,6 +812,12 @@ impl EditorApp {
                         if ui.button(text::CANCEL()).clicked() {
                             open = false;
                         }
+                        if ui
+                            .button(if text::english() { "Release package" } else { "Paket rilis" })
+                            .clicked()
+                        {
+                            self.p2_open_release();
+                        }
                     });
                 });
             if !open {

@@ -1,6 +1,6 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.7.0
+# Aksera 0.8.0
 
 Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui.
 
@@ -123,4 +123,5 @@ Data aplikasi lama dipindahkan ke folder Aksera. Bila penggantian nama gagal, sa
 
 Z memperbesar, Shift+Z memperkecil; Alt membalik arah, seret kotak memperbesar area. Ctrl+=/Ctrl+- mengubah zoom kanvas, Ctrl+0 menyesuaikan, Ctrl+Alt+0 ukuran sebenarnya. Ctrl+1 membuka Gambar dan Ctrl+3 Info font; Ctrl+2 disediakan untuk ruang kerja Spasi mendatang. Alat Ukur, cermin langsung, overlay overshoot, AI dan ekspor belum termasuk versi ini.
 
-Penutup dialog, panel dan tab memakai garis silang yang sama, nama aksesibilitas sesuai bahasa dan target minimal 28 poin. Tutup kontur tetap memakai ikon kontur; Batal dan penghapusan komponen mempertahankan maknanya.
+Penutup dialog, panel dan tab memakai garis silang yang sama, nama aksesibilitas sesuai bahasa dan target minimal 28 poin. Tutup kontur tetap memakai ikon kontur; Batal dan penghapusan komponen mempertahankan maknanya.  - **Kalimat gaya dan paket rilis, sebagai draf aman (`0.8.0`):** di dock **Gaya**, **Jelaskan gaya dengan kalimat** mengubah kalimat seperti "sedikit lebih tebal" menjadi satu efek yang didukung dan satu angka. AI hanya memilih efek dan angka; bentuknya dihitung lokal dari glyph asli, jadi pratinjau sebelum/sesudah akurat dan slider intensitas tidak pernah menumpuk. Permintaan yang tidak didukung ditolak dengan kata-kata. Tidak ada yang berubah sebelum **Terapkan**; Terapkan menolak draf kedaluwarsa, efek Pro tanpa Pro, dan batch yang gagal pada satu glyph, dan berlaku satu langkah undo. **Ekspor › Paket rilis** membuat paket teks (usulan nama, deskripsi pendek dan panjang, spesimen, lisensi, catatan) dari metadata asli: lisensi yang tidak ada tertulis "belum ditentukan", klaim AI seperti "bebas merek dagang" atau "semua bahasa" dibuang, dan spesimen hanya memakai karakter yang ada di font. Simpan tidak pernah menimpa tanpa centang Anda, dan **Terapkan nama** perlu konfirmasi kedua. Tiap fitur punya sakelar sendiri di **Pengaturan › AI**.
+

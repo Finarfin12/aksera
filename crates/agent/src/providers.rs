@@ -153,10 +153,12 @@ pub enum AiFeature {
     PhotoGuess,
     Consistency,
     Kerning,
+    StyleSentence,
+    ReleasePackage,
 }
 
 impl AiFeature {
-    pub const ALL: [AiFeature; 7] = [
+    pub const ALL: [AiFeature; 9] = [
         AiFeature::Plan,
         AiFeature::Tutor,
         AiFeature::SpacingFeedback,
@@ -164,6 +166,8 @@ impl AiFeature {
         AiFeature::PhotoGuess,
         AiFeature::Consistency,
         AiFeature::Kerning,
+        AiFeature::StyleSentence,
+        AiFeature::ReleasePackage,
     ];
 
     /// Features that send an image and need a model with vision.
@@ -183,11 +187,13 @@ pub struct AiFeatures {
     pub photo_guess: bool,
     pub consistency: bool,
     pub kerning: bool,
+    pub style_sentence: bool,
+    pub release_package: bool,
 }
 
 impl Default for AiFeatures {
     fn default() -> Self {
-        Self { plan: true, tutor: true, spacing_feedback: true, explain_finding: true, photo_guess: true, consistency: true, kerning: true }
+        Self { plan: true, tutor: true, spacing_feedback: true, explain_finding: true, photo_guess: true, consistency: true, kerning: true, style_sentence: true, release_package: true }
     }
 }
 
@@ -201,6 +207,8 @@ impl AiFeatures {
             AiFeature::PhotoGuess => self.photo_guess,
             AiFeature::Consistency => self.consistency,
             AiFeature::Kerning => self.kerning,
+            AiFeature::StyleSentence => self.style_sentence,
+            AiFeature::ReleasePackage => self.release_package,
         }
     }
 
@@ -213,6 +221,8 @@ impl AiFeatures {
             AiFeature::PhotoGuess => self.photo_guess = on,
             AiFeature::Consistency => self.consistency = on,
             AiFeature::Kerning => self.kerning = on,
+            AiFeature::StyleSentence => self.style_sentence = on,
+            AiFeature::ReleasePackage => self.release_package = on,
         }
     }
 }

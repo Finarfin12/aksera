@@ -21,6 +21,8 @@ mod check_ui;
 mod style_ui;
 mod mcp_bridge;
 mod ai_ui;
+mod ai_drafts;
+mod ai_assist_ui;
 mod export_ui;
 mod photo_ui;
 mod import_ui;
@@ -59,6 +61,7 @@ struct EditorApp {
     ai_permission:font_editor_agent::PermissionLevel,
     mcp_bridge:Option<mcp_bridge::McpBridge>,
     ai:ai_ui::AiState,
+    assist:ai_drafts::AssistState,
     export:export_ui::ExportState,
     photo:photo_ui::PhotoUiState,
     import_ui:import_ui::ImportUiState,
@@ -69,7 +72,7 @@ impl Default for EditorApp {
         let glyph=Glyph::default();
         let mut app=Self {saved:glyph.clone(),glyph,document:Document::default(),history:History::default(),tool:Tool::Pen,selection:None,active_contour:None,gesture:None,snap:Snap::default(),scale:0.6,pan:Vec2::ZERO,fit:true,dark:false,path:String::new(),status:text::READY().into(),pending:None,max_cpu_ms:0.0,max_paint_ms:0.0,samples:vec![],was_dragging:false,
             active_name:"a".into(),buffers:BTreeMap::new(),category:1,fill:true,guides_visible:true,reference:"n".into(),reference_visible:true,transform_scale:100.0,transform_rotation:0.0,transform_slant:0.0,shape_start:None,file_error:false,canvas_size:Vec2::ZERO,canvas_rect:Rect::NOTHING,pixel_scale:1.0,
-            #[cfg(any(debug_assertions,feature="qa"))] qa_path:std::env::args().collect::<Vec<_>>().windows(2).find(|a|a[0]=="--zztest-report").map(|a|PathBuf::from(&a[1])),stage:stage2::Stage::default(),system_guide:guide::SystemGuide::default(),spacing:spacing::SpacingState::default(),check:check_ui::CheckState::default(),style:style_ui::StyleState::default(),ai_permission:font_editor_agent::PermissionLevel::Off,mcp_bridge:None,ai:ai_ui::AiState::default(),export:export_ui::ExportState::default(),photo:photo_ui::PhotoUiState::default(),import_ui:import_ui::ImportUiState::default(),update:update_ui::UpdateState::default()};
+            #[cfg(any(debug_assertions,feature="qa"))] qa_path:std::env::args().collect::<Vec<_>>().windows(2).find(|a|a[0]=="--zztest-report").map(|a|PathBuf::from(&a[1])),stage:stage2::Stage::default(),system_guide:guide::SystemGuide::default(),spacing:spacing::SpacingState::default(),check:check_ui::CheckState::default(),style:style_ui::StyleState::default(),ai_permission:font_editor_agent::PermissionLevel::Off,mcp_bridge:None,ai:ai_ui::AiState::default(),assist:ai_drafts::AssistState::default(),export:export_ui::ExportState::default(),photo:photo_ui::PhotoUiState::default(),import_ui:import_ui::ImportUiState::default(),update:update_ui::UpdateState::default()};
         for ch in ('A'..='Z').chain('a'..='z').chain('0'..='9') {app.document.ensure_char(ch);}
         #[cfg(any(debug_assertions,feature="qa"))]
         if std::env::args().any(|a|a=="--zztest-200") {
@@ -557,7 +560,7 @@ impl eframe::App for EditorApp {
         self.handle_shortcuts(&ctx);
         if self.pending.is_some()||self.update.pending_installer.is_some()||self.stage.preferences_open||self.stage.recovery {ui.disable();}
         self.sync_tabs();self.shell(ui,frame);
-        self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.ai_assist_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
         #[cfg(any(debug_assertions,feature="qa"))]
         if !self.was_dragging && self.qa_path.is_some() {self.write_qa();}
         if let Some(op)=self.pending {egui::Window::new(text::CONFIRM()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(&ctx,|ui| {ui.label(if matches!(op,Pending::Save){text::REPLACE()}else if matches!(op,Pending::Clear){text::CLEAR_CONFIRM()}else{text::DISCARD()});ui.horizontal(|ui|{if ui.button(text::YES()).clicked(){self.pending=None;if matches!(op,Pending::Quit){self.stage.info=stage2::Info::load(&self.document);self.stage.metadata_dirty=false;self.clear_recovery();self.saved=self.glyph.clone();for b in self.buffers.values_mut(){b.saved=b.glyph.clone();}ctx.send_viewport_cmd(egui::ViewportCommand::Close);}else{self.confirm_pending(op);}}if ui.button(text::CANCEL()).clicked(){self.cancel_pending();}});});}

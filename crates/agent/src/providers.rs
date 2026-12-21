@@ -15,6 +15,7 @@ const HTTP_TIMEOUT_SECS: u64 = 20;
 pub enum ApiFormat {
     Anthropic,
     #[default]
+    #[serde(rename = "openai", alias = "open_ai")]
     OpenAi,
     Gemini,
 }
@@ -56,6 +57,9 @@ pub struct CliPreset {
     pub version_args: Vec<String>,
     #[serde(default)]
     pub prompt_args: Vec<String>,
+    /// Send the prompt through standard input instead of as the last argument.
+    #[serde(default)]
+    pub prompt_stdin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -65,16 +69,37 @@ pub struct PresetsFile {
     pub clis: Vec<CliPreset>,
 }
 
-impl PresetsFile {
-    pub fn load_from_paths(paths: &[PathBuf]) -> Self {
-        for p in paths {
-            if let Ok(bytes) = std::fs::read(p) {
-                if let Ok(parsed) = serde_json::from_slice::<Self>(&bytes) {
-                    return parsed;
-                }
-            }
+impl From<&CliPreset> for UserCli {
+    fn from(c: &CliPreset) -> Self {
+        Self {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            command: c.command.clone(),
+            version_args: c.version_args.clone(),
+            prompt_args: c.prompt_args.clone(),
+            prompt_stdin: c.prompt_stdin,
         }
-        Self::default()
+    }
+}
+
+impl PresetsFile {
+    fn first_readable(paths: &[PathBuf]) -> Option<Self> {
+        paths
+            .iter()
+            .filter_map(|p| std::fs::read(p).ok())
+            .find_map(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+    }
+
+    pub fn load_from_paths(paths: &[PathBuf]) -> Self {
+        Self::first_readable(paths).unwrap_or_default()
+    }
+
+    /// Like `load_from_paths`, but a missing or damaged file falls back to the copy
+    /// compiled into the app, so the lists are never silently empty.
+    pub fn load_or_builtin(paths: &[PathBuf]) -> Self {
+        Self::first_readable(paths).unwrap_or_else(|| {
+            serde_json::from_str(include_str!("../../../ai-provider-presets.json")).unwrap_or_default()
+        })
     }
 
     pub fn default_search_paths(app_data_root: Option<&Path>) -> Vec<PathBuf> {
@@ -113,6 +138,9 @@ pub struct UserCli {
     pub version_args: Vec<String>,
     #[serde(default)]
     pub prompt_args: Vec<String>,
+    /// Send the prompt through standard input instead of as the last argument.
+    #[serde(default)]
+    pub prompt_stdin: bool,
 }
 
 /// The five in-app AI features that can be switched on or off one by one.
@@ -123,15 +151,19 @@ pub enum AiFeature {
     SpacingFeedback,
     ExplainFinding,
     PhotoGuess,
+    Consistency,
+    Kerning,
 }
 
 impl AiFeature {
-    pub const ALL: [AiFeature; 5] = [
+    pub const ALL: [AiFeature; 7] = [
         AiFeature::Plan,
         AiFeature::Tutor,
         AiFeature::SpacingFeedback,
         AiFeature::ExplainFinding,
         AiFeature::PhotoGuess,
+        AiFeature::Consistency,
+        AiFeature::Kerning,
     ];
 
     /// Features that send an image and need a model with vision.
@@ -149,11 +181,13 @@ pub struct AiFeatures {
     pub spacing_feedback: bool,
     pub explain_finding: bool,
     pub photo_guess: bool,
+    pub consistency: bool,
+    pub kerning: bool,
 }
 
 impl Default for AiFeatures {
     fn default() -> Self {
-        Self { plan: true, tutor: true, spacing_feedback: true, explain_finding: true, photo_guess: true }
+        Self { plan: true, tutor: true, spacing_feedback: true, explain_finding: true, photo_guess: true, consistency: true, kerning: true }
     }
 }
 
@@ -165,6 +199,8 @@ impl AiFeatures {
             AiFeature::SpacingFeedback => self.spacing_feedback,
             AiFeature::ExplainFinding => self.explain_finding,
             AiFeature::PhotoGuess => self.photo_guess,
+            AiFeature::Consistency => self.consistency,
+            AiFeature::Kerning => self.kerning,
         }
     }
 
@@ -175,6 +211,8 @@ impl AiFeatures {
             AiFeature::SpacingFeedback => self.spacing_feedback = on,
             AiFeature::ExplainFinding => self.explain_finding = on,
             AiFeature::PhotoGuess => self.photo_guess = on,
+            AiFeature::Consistency => self.consistency = on,
+            AiFeature::Kerning => self.kerning = on,
         }
     }
 }
@@ -199,23 +237,47 @@ impl AiConfig {
         let path = root.join("ai-providers.json");
         if let Ok(bytes) = std::fs::read(&path) {
             if let Ok(mut cfg) = serde_json::from_slice::<Self>(&bytes) {
-                if cfg.clis.is_empty() && !presets.clis.is_empty() {
-                    cfg.clis = presets
-                        .clis
-                        .iter()
-                        .map(|c| UserCli {
-                            id: c.id.clone(),
-                            name: c.name.clone(),
-                            command: c.command.clone(),
-                            version_args: c.version_args.clone(),
-                            prompt_args: c.prompt_args.clone(),
-                        })
-                        .collect();
-                }
+                cfg.merge_cli_presets(presets);
                 return cfg;
             }
         }
         Self::from_presets(presets)
+    }
+
+    /// Adds presets the saved config does not have yet and replaces arguments that are still
+    /// exactly what an older preset shipped. Anything the user edited stays as it is.
+    fn merge_cli_presets(&mut self, presets: &PresetsFile) {
+        const OLD_ARGS: [(&str, &[&str]); 2] =
+            [("claude", &["-p", "--output-format", "text"]), ("codex", &["exec"])];
+        for preset in &presets.clis {
+            match self.clis.iter_mut().find(|c| c.id == preset.id) {
+                Some(saved) => {
+                    let shipped = OLD_ARGS.iter().any(|(id, args)| {
+                        *id == saved.id && saved.prompt_args.iter().eq(args.iter())
+                    });
+                    if shipped && !saved.prompt_stdin && saved.command == preset.command {
+                        *saved = preset.into();
+                    }
+                }
+                None => self.clis.push(preset.into()),
+            }
+        }
+    }
+
+    /// Switches to the first available CLI when the chosen one cannot be used.
+    /// Returns true when the choice changed.
+    pub fn pick_available_cli(&mut self, detections: &[CliDetection]) -> bool {
+        let usable = |id: &str| detections.iter().any(|d| d.id == id && d.available);
+        if self.active_cli().is_some_and(|c| usable(&c.id)) {
+            return false;
+        }
+        match detections.iter().find(|d| d.available) {
+            Some(d) => {
+                self.active_cli_id = d.id.clone();
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn from_presets(presets: &PresetsFile) -> Self {
@@ -225,17 +287,7 @@ impl AiConfig {
             active_cli_id: presets.clis.first().map(|c| c.id.clone()).unwrap_or_default(),
             session_token_limit: 50_000,
             providers: Vec::new(),
-            clis: presets
-                .clis
-                .iter()
-                .map(|c| UserCli {
-                    id: c.id.clone(),
-                    name: c.name.clone(),
-                    command: c.command.clone(),
-                    version_args: c.version_args.clone(),
-                    prompt_args: c.prompt_args.clone(),
-                })
-                .collect(),
+            clis: presets.clis.iter().map(UserCli::from).collect(),
             features: AiFeatures::default(),
         }
     }
@@ -710,118 +762,174 @@ pub struct CliDetection {
     pub version: Option<String>,
 }
 
-fn spawn_cli_command(cmd: &str, args: &[String]) -> std::io::Result<std::process::Output> {
+const CLI_DETECT_TIMEOUT: Duration = Duration::from_secs(20);
+const CLI_PROMPT_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub(crate) struct CliOutput {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl CliOutput {
+    /// The last lines the program wrote, short enough to show in the app.
+    pub fn reason(&self) -> String {
+        let source = if self.stderr.trim().is_empty() { &self.stdout } else { &self.stderr };
+        let lines: Vec<&str> = source.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let tail = lines[lines.len().saturating_sub(3)..].join(" ");
+        let skip = tail.chars().count().saturating_sub(300);
+        tail.chars().skip(skip).collect()
+    }
+}
+
+fn read_in_background(mut pipe: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = pipe.read_to_end(&mut buf);
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// Runs a program without a console window, in a neutral folder, and stops it after `timeout`.
+pub(crate) fn run_cli(cmd: &str, args: &[String], input: Option<&str>, timeout: Duration) -> Result<CliOutput, String> {
+    #[cfg(windows)]
+    let program = resolve_windows_command(cmd).unwrap_or_else(|| PathBuf::from(cmd));
+    #[cfg(not(windows))]
+    let program = PathBuf::from(cmd);
+    let is_batch = program
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let mut c = Command::new(&program);
+    for a in args {
+        // A line break would end the command line of a batch file.
+        if is_batch { c.arg(a.replace("\r\n", " ").replace(['\r', '\n'], " ")) } else { c.arg(a) };
+    }
+    let dir = std::env::temp_dir().join("aksera-ai");
+    if std::fs::create_dir_all(&dir).is_ok() {
+        c.current_dir(&dir);
+    }
+    c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let is_batch = cmd.to_ascii_lowercase().ends_with(".cmd")
-            || cmd.to_ascii_lowercase().ends_with(".bat");
-        if is_batch {
-            let mut c = Command::new("cmd");
-            c.arg("/C").arg(cmd).args(args);
-            c.stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
-            return c.output();
-        }
-        if let Some(resolved) = resolve_windows_command(cmd) {
-            let lower = resolved.to_string_lossy().to_ascii_lowercase();
-            if lower.ends_with(".cmd") || lower.ends_with(".bat") {
-                let mut c = Command::new("cmd");
-                c.arg("/C").arg(&resolved).args(args);
-                c.stdin(Stdio::null())
-                    .stderr(Stdio::null())
-                    .creation_flags(CREATE_NO_WINDOW);
-                return c.output();
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = c.spawn().map_err(|e| format!("CLI '{cmd}' failed to start: {e}"))?;
+    if let (Some(mut pipe), Some(text)) = (child.stdin.take(), input) {
+        let text = text.to_owned();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
+    let out = child.stdout.take().map(read_in_background);
+    let err = child.stderr.take().map(read_in_background);
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(30)),
+            Ok(None) => {
+                stop_process_tree(&mut child);
+                return Err(format!("CLI '{cmd}' did not answer within {} seconds", timeout.as_secs()));
             }
-            let mut c = Command::new(&resolved);
-            c.args(args)
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .creation_flags(CREATE_NO_WINDOW);
-            return c.output();
+            Err(e) => return Err(format!("CLI '{cmd}': {e}")),
         }
-        let mut c = Command::new(cmd);
-        c.args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW);
-        c.output()
-    }
-    #[cfg(not(windows))]
-    {
-        Command::new(cmd)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-    }
+    };
+    // A helper process may keep a pipe open after the program itself has ended.
+    let text = |rx: Option<std::sync::mpsc::Receiver<Vec<u8>>>| {
+        rx.and_then(|rx| rx.recv_timeout(Duration::from_secs(3)).ok())
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default()
+    };
+    Ok(CliOutput { success: status.success(), stdout: text(out), stderr: text(err) })
 }
 
-#[cfg(windows)]
-fn resolve_windows_command(cmd: &str) -> Option<PathBuf> {
-    let p = Path::new(cmd);
-    if p.is_absolute() && p.is_file() {
-        return Some(p.to_path_buf());
+fn stop_process_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .status();
     }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        for ext in [".exe", ".cmd", ".bat", ""] {
-            let candidate = dir.join(format!("{cmd}{ext}"));
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Looks in PATH first, then in the folders where the common installers put their programs:
+/// an app started before the install, or from the Start menu, may have an older PATH.
+#[cfg(windows)]
+pub(crate) fn resolve_windows_command(cmd: &str) -> Option<PathBuf> {
+    let p = Path::new(cmd);
+    if p.is_absolute() {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|v| std::env::split_paths(&v).collect())
+        .unwrap_or_default();
+    for (var, sub) in [
+        ("USERPROFILE", r".local\bin"),
+        ("LOCALAPPDATA", r"Programs\OpenAI\Codex\bin"),
+        ("APPDATA", "npm"),
+    ] {
+        if let Some(base) = std::env::var_os(var) {
+            dirs.push(PathBuf::from(base).join(sub));
         }
     }
-    None
+    let exts: &[&str] = if p.extension().is_some() { &["", ".exe", ".cmd", ".bat"] } else { &[".exe", ".cmd", ".bat"] };
+    dirs.iter()
+        .flat_map(|dir| exts.iter().map(move |ext| dir.join(format!("{cmd}{ext}"))))
+        .find(|candidate| candidate.is_file())
 }
 
 pub fn detect_clis(clis: &[UserCli]) -> Vec<CliDetection> {
-    clis.iter()
-        .map(|cli| {
-            let args = if cli.version_args.is_empty() {
-                vec!["--version".to_string()]
-            } else {
-                cli.version_args.clone()
-            };
-            match spawn_cli_command(&cli.command, &args) {
-                Ok(out) if out.status.success() => {
-                    let ver = String::from_utf8_lossy(&out.stdout)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    CliDetection {
-                        id: cli.id.clone(),
-                        name: cli.name.clone(),
-                        command: cli.command.clone(),
-                        available: true,
-                        version: if ver.is_empty() { None } else { Some(ver) },
-                    }
-                }
-                _ => CliDetection {
-                    id: cli.id.clone(),
-                    name: cli.name.clone(),
-                    command: cli.command.clone(),
-                    available: false,
-                    version: None,
-                },
-            }
-        })
-        .collect()
+    let detect = |cli: &UserCli| {
+        let args = if cli.version_args.is_empty() {
+            vec!["--version".to_string()]
+        } else {
+            cli.version_args.clone()
+        };
+        let found = run_cli(&cli.command, &args, None, CLI_DETECT_TIMEOUT).ok().filter(|o| o.success);
+        CliDetection {
+            id: cli.id.clone(),
+            name: cli.name.clone(),
+            command: cli.command.clone(),
+            available: found.is_some(),
+            version: found
+                .and_then(|o| o.stdout.lines().next().map(|l| l.trim().to_string()))
+                .filter(|v| !v.is_empty()),
+        }
+    };
+    std::thread::scope(|scope| {
+        let running: Vec<_> = clis.iter().map(|cli| scope.spawn(move || detect(cli))).collect();
+        running.into_iter().filter_map(|t| t.join().ok()).collect()
+    })
 }
 
 pub fn run_cli_prompt(cli: &UserCli, prompt: &str) -> Result<(String, u64), String> {
+    run_cli_prompt_within(cli, prompt, CLI_PROMPT_TIMEOUT)
+}
+
+fn run_cli_prompt_within(cli: &UserCli, prompt: &str, timeout: Duration) -> Result<(String, u64), String> {
     let mut args = cli.prompt_args.clone();
-    args.push(prompt.to_string());
-    let out = spawn_cli_command(&cli.command, &args)
-        .map_err(|e| format!("CLI '{}' failed to start: {e}", cli.command))?;
-    if !out.status.success() {
-        return Err(format!("CLI '{}' exited with status {}", cli.command, out.status));
+    if !cli.prompt_stdin {
+        args.push(prompt.to_string());
     }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let out = run_cli(&cli.command, &args, cli.prompt_stdin.then_some(prompt), timeout)?;
+    let text = out.stdout.trim().to_string();
+    if !out.success || text.is_empty() {
+        return Err(format!("{}: {}", cli.name, out.reason()));
+    }
     let est_tokens = ((prompt.len() + text.len()) / 4).max(1) as u64;
     Ok((text, est_tokens))
 }
@@ -1231,5 +1339,118 @@ mod tests {
         .unwrap();
         assert_eq!(ok.steps.len(), 1);
         assert!(parse_ai_plan(r#"{"summary":"Bad","steps":[{"tool":"delete_glyph","arguments":{}}]}"#).is_err());
+    }
+}
+
+#[cfg(test)]
+mod preset_file_tests {
+    use super::*;
+
+    #[test]
+    fn t241_shipped_preset_file_is_readable() {
+        let bytes = include_bytes!("../../../ai-provider-presets.json");
+        let presets = serde_json::from_slice::<PresetsFile>(bytes).unwrap();
+        assert!(!presets.providers.is_empty());
+        assert!(presets.clis.iter().any(|c| c.id == "claude"));
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zztest aksera {name} {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn t242_saved_config_gets_presets_without_losing_user_edits() {
+        let dir = temp("config");
+        let broken = dir.join("broken.json");
+        std::fs::write(&broken, "{ not json").unwrap();
+        for paths in [vec![broken.clone()], vec![dir.join("absent.json")]] {
+            assert!(PresetsFile::load_from_paths(&paths).clis.is_empty());
+            assert!(!PresetsFile::load_or_builtin(&paths).providers.is_empty());
+        }
+        let presets = PresetsFile::load_or_builtin(&[broken]);
+        let load = |json: &str| {
+            std::fs::write(dir.join("ai-providers.json"), json).unwrap();
+            AiConfig::load(Some(&dir), &presets)
+        };
+        let shipped = |id: &str| UserCli::from(presets.clis.iter().find(|c| c.id == id).unwrap());
+
+        // What 0.6.10 left behind: command-line mode with an empty list.
+        let cfg = load(r#"{"mode":"cli","clis":[]}"#);
+        assert_eq!(cfg.mode, AiEngineMode::Cli);
+        assert_eq!(cfg.clis.len(), presets.clis.len());
+
+        let cfg = load(r#"{"clis":[
+            {"id":"claude","name":"Claude Code","command":"claude","prompt_args":["-p","--output-format","text"]},
+            {"id":"codex","name":"Mine","command":"codex","prompt_args":["exec","--custom"]},
+            {"id":"cli-1","name":"Own","command":"own","prompt_args":[]}],
+            "providers":[{"id":"p","name":"P","api_format":"open_ai","base_url":"http://127.0.0.1"}]}"#);
+        let get = |id: &str| cfg.clis.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(*get("claude"), shipped("claude"));
+        assert_eq!(get("codex").prompt_args, ["exec", "--custom"]);
+        assert_eq!(get("codex").name, "Mine");
+        assert_eq!(get("cli-1").command, "own");
+        assert_eq!(*get("gemini"), shipped("gemini"));
+        assert_eq!(cfg.providers[0].api_format, ApiFormat::OpenAi);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t246_first_available_cli_replaces_an_unavailable_choice() {
+        let mut cfg = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+        let det = |claude: bool, codex: bool| -> Vec<CliDetection> {
+            [("claude", claude), ("codex", codex)].iter().map(|(id, available)| CliDetection {
+                id: id.to_string(), name: id.to_string(), command: id.to_string(), available: *available, version: None,
+            }).collect()
+        };
+        cfg.active_cli_id = String::new();
+        assert!(!cfg.pick_available_cli(&det(false, false)));
+        assert!(cfg.pick_available_cli(&det(false, true)));
+        assert_eq!(cfg.active_cli_id, "codex");
+        assert!(!cfg.pick_available_cli(&det(true, true)), "a working choice is kept");
+        assert_eq!(cfg.active_cli_id, "codex");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn t243_prompt_reaches_the_cli_and_failures_explain_themselves() {
+        let dir = temp("cli run");
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, format!("@echo off\r\n{body}\r\n")).unwrap();
+            UserCli {
+                id: name.into(),
+                name: name.into(),
+                command: p.to_string_lossy().into_owned(),
+                version_args: vec![],
+                prompt_args: vec![],
+                prompt_stdin: true,
+            }
+        };
+        let echo = script("echo.cmd", "findstr \"^\"");
+        let prompt = "line one\nline \"two\" & %PATH%";
+        let (text, _) = run_cli_prompt(&echo, prompt).unwrap();
+        assert_eq!(text.replace('\r', ""), prompt);
+
+        let mut by_arg = script("arg.cmd", "echo [%~1]");
+        by_arg.prompt_stdin = false;
+        assert_eq!(run_cli_prompt(&by_arg, "line one\nline two").unwrap().0, "[line one line two]");
+
+        let fails = script("fails.cmd", "echo please log in first 1>&2\r\nexit /b 1");
+        assert!(run_cli_prompt(&fails, "x").unwrap_err().contains("please log in first"));
+        assert!(!detect_clis(&[fails])[0].available);
+
+        let hangs = script("hangs.cmd", "ping -n 30 127.0.0.1 >nul");
+        let start = std::time::Instant::now();
+        assert!(run_cli_prompt_within(&hangs, "x", Duration::from_secs(1)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(10));
+
+        let version = script("version.cmd", "echo 1.2.3");
+        let found = detect_clis(&[version]);
+        assert!(found[0].available);
+        assert_eq!(found[0].version.as_deref(), Some("1.2.3"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

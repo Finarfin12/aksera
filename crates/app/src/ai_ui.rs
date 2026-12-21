@@ -1,6 +1,7 @@
 use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::keyring_store;
+use font_editor_agent::mcp_install::{McpClient, McpInstallError};
 use font_editor_agent::providers::{
     AiConfig, AiEngineMode, AiFeature, AiPlan, ApiFormat, CachedProviderModels, CliDetection, ModelInfo,
     ModelsCache, PresetsFile, UserCli, UserProvider, build_plan_system_prompt, detect_clis,
@@ -42,7 +43,7 @@ pub struct SpacingSuggestion {
     pub applied: bool,
 }
 
-enum BgTaskResult {
+pub(crate) enum BgTaskResult {
     ModelsFetched {
         provider_id: String,
         result: Result<Vec<ModelInfo>, String>,
@@ -51,6 +52,7 @@ enum BgTaskResult {
     TutorReady(Result<(String, u64), String>),
     CritiqueReady(Result<(String, Vec<SpacingSuggestion>, u64), String>),
     ExplainReady(Result<(String, u64), String>),
+    AssistReady { draft_id: u64, kind: crate::ai_drafts::DraftKind, result: Result<(String, u64), String> },
 }
 
 pub struct AiState {
@@ -81,7 +83,11 @@ pub struct AiState {
     pub cli_command: String,
     pub cli_prompt_args: String,
     pub cli_detections: Vec<CliDetection>,
+    pub cli_checked: bool,
+    pub cli_rx: Option<mpsc::Receiver<Vec<CliDetection>>>,
     pub copied_notice: Option<String>,
+    pub mcp_notice: String,
+    pub mcp_rx: Option<(McpClient, mpsc::Receiver<Result<(), McpInstallError>>)>,
 
     // Ctrl+K plan state
     pub plan_busy: bool,
@@ -104,8 +110,9 @@ pub struct AiState {
     pub explain_busy: bool,
     pub explain_answer: String,
     pub explain_notice_shown: bool,
+    pub assist_busy: bool,
 
-    bg_rx: Option<mpsc::Receiver<BgTaskResult>>,
+    pub(crate) bg_rx: Option<mpsc::Receiver<BgTaskResult>>,
 }
 
 impl Default for AiState {
@@ -135,7 +142,11 @@ impl Default for AiState {
             cli_command: String::new(),
             cli_prompt_args: String::new(),
             cli_detections: Vec::new(),
+            cli_checked: false,
+            cli_rx: None,
             copied_notice: None,
+            mcp_notice: String::new(),
+            mcp_rx: None,
             plan_busy: false,
             plan_pending: None,
             plan_error: String::new(),
@@ -150,6 +161,7 @@ impl Default for AiState {
             explain_busy: false,
             explain_answer: String::new(),
             explain_notice_shown: false,
+            assist_busy: false,
             bg_rx: None,
         }
     }
@@ -183,14 +195,81 @@ pub fn codex_config_snippet() -> String {
     format!("[mcp_servers.aksera]\ncommand = \"{exe}\"")
 }
 
+fn mcp_install_message(client: McpClient, result: &Result<(), McpInstallError>) -> String {
+    let (key, detail) = match result {
+        Ok(()) => ("AI_MCP_INSTALLED", String::new()),
+        Err(McpInstallError::ServerMissing) => ("AI_MCP_SERVER_MISSING", String::new()),
+        Err(McpInstallError::ClientMissing) => ("AI_MCP_CLIENT_MISSING", String::new()),
+        Err(McpInstallError::SettingsDamaged(path)) => ("AI_MCP_SETTINGS_DAMAGED", path.to_string_lossy().into_owned()),
+        Err(McpInstallError::Failed(reason)) => ("AI_MCP_INSTALL_FAILED", reason.clone()),
+    };
+    text::get(key).replace("{app}", client.name()).replace("{detail}", &detail)
+}
+
 impl EditorApp {
     pub fn ai_init(&mut self) {
         let root = self.stage.root.as_deref();
         let paths = PresetsFile::default_search_paths(root);
-        self.ai.presets = PresetsFile::load_from_paths(&paths);
+        self.ai.presets = PresetsFile::load_or_builtin(&paths);
         self.ai.config = AiConfig::load(root, &self.ai.presets);
         self.ai.models_cache = ModelsCache::load(root);
-        self.ai.cli_detections = detect_clis(&self.ai.config.clis);
+        if self.ai.config.mode == AiEngineMode::Cli {
+            self.start_cli_detection();
+        }
+    }
+
+    /// Starting the programs can take seconds, so it never runs on the UI thread.
+    fn start_cli_detection(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.ai.cli_checked = true;
+        self.ai.cli_rx = Some(rx);
+        let clis = self.ai.config.clis.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(detect_clis(&clis));
+        });
+    }
+
+    fn start_mcp_install(&mut self, client: McpClient) {
+        let (tx, rx) = mpsc::channel();
+        self.ai.mcp_notice = text::get("AI_MCP_INSTALLING").replace("{app}", client.name());
+        self.ai.mcp_rx = Some((client, rx));
+        let server = PathBuf::from(aksera_mcp_exe_path());
+        std::thread::spawn(move || {
+            let _ = tx.send(client.install(&server));
+        });
+    }
+
+    fn poll_ai_setup(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = self.ai.cli_rx.take() {
+            match rx.try_recv() {
+                Ok(found) => {
+                    if self.ai.config.pick_available_cli(&found) {
+                        self.ai_save_config();
+                    }
+                    self.ai.cli_detections = found;
+                    ctx.request_repaint();
+                }
+                Err(mpsc::TryRecvError::Empty) => self.ai.cli_rx = Some(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some((client, rx)) = self.ai.mcp_rx.take() {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.ai.mcp_notice = mcp_install_message(client, &result);
+                    if result.is_ok() && self.ai_permission == PermissionLevel::Off {
+                        self.ai.mcp_notice.push(' ');
+                        self.ai.mcp_notice.push_str(text::get("AI_MCP_NEEDS_PERMISSION"));
+                    }
+                    ctx.request_repaint();
+                }
+                Err(mpsc::TryRecvError::Empty) => self.ai.mcp_rx = Some((client, rx)),
+                Err(mpsc::TryRecvError::Disconnected) => self.ai.mcp_notice.clear(),
+            }
+        }
+        if self.ai.cli_rx.is_some() || self.ai.mcp_rx.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
     }
 
     pub fn ai_save_config(&self) {
@@ -250,6 +329,7 @@ impl EditorApp {
             || self.ai.tutor_busy
             || self.ai.critique_busy
             || self.ai.explain_busy
+            || self.ai.assist_busy
             || self.ai.test_busy
             || self.photo.free_ai_busy
     }
@@ -315,6 +395,7 @@ impl EditorApp {
     }
 
     pub fn poll_ai_background(&mut self, ctx: &egui::Context) {
+        self.poll_ai_setup(ctx);
         let Some(rx) = self.ai.bg_rx.take() else {
             return;
         };
@@ -411,6 +492,10 @@ impl EditorApp {
                     }
                     keep = false;
                 }
+                BgTaskResult::AssistReady { draft_id, kind, result } => {
+                    self.assist_receive(draft_id, kind, result);
+                    keep = false;
+                }
                 BgTaskResult::ExplainReady(res) => {
                     self.ai.explain_busy = false;
                     match res {
@@ -429,6 +514,8 @@ impl EditorApp {
         }
         if keep {
             self.ai.bg_rx = Some(rx);
+            // Without this the answer stays hidden until the next mouse move or key press.
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
     }
 
@@ -480,7 +567,20 @@ impl EditorApp {
             text::get("AI_MCP_STATUS_OFF")
         });
 
-        ui.horizontal(|ui| {
+        ui.label(text::get("AI_MCP_INSTALL_HELP"));
+        ui.horizontal_wrapped(|ui| {
+            for client in McpClient::ALL {
+                let label = text::get("AI_MCP_INSTALL").replace("{app}", client.name());
+                let button = egui::Button::new(format!("{} {label}", ico::PLUGS_CONNECTED));
+                if ui.add_enabled(self.ai.mcp_rx.is_none(), button).clicked() {
+                    self.start_mcp_install(client);
+                }
+            }
+        });
+        if !self.ai.mcp_notice.is_empty() {
+            ui.label(&self.ai.mcp_notice);
+        }
+        ui.horizontal_wrapped(|ui| {
             if ui.button(format!("{} {}", ico::COPY, text::get("AI_CONFIG_CLAUDE"))).clicked() {
                 ui.ctx().copy_text(claude_desktop_config_snippet());
                 self.ai.copied_notice = Some(text::get("COPIED").to_string());
@@ -781,10 +881,14 @@ impl EditorApp {
                 }
             }
         } else if self.ai.config.mode == AiEngineMode::Cli {
+            if !self.ai.cli_checked && self.ai.cli_detections.is_empty() {
+                self.start_cli_detection();
+            }
             ui.separator();
             ui.horizontal(|ui| {
-                if ui.button(text::get("AI_DETECT_CLI")).clicked() {
-                    self.ai.cli_detections = detect_clis(&self.ai.config.clis);
+                let idle = self.ai.cli_rx.is_none();
+                if ui.add_enabled(idle, egui::Button::new(text::get("AI_DETECT_CLI"))).clicked() {
+                    self.start_cli_detection();
                 }
                 if ui.button(format!("{} {}", ico::PLUS, text::get("AI_ADD_CLI"))).clicked() {
                     self.ai.add_cli_open = !self.ai.add_cli_open;
@@ -824,16 +928,26 @@ impl EditorApp {
                             command: cmd,
                             version_args: vec!["--version".into()],
                             prompt_args: args,
+                            prompt_stdin: false,
                         });
                         self.ai.config.active_cli_id = id;
-                        self.ai.cli_detections = detect_clis(&self.ai.config.clis);
+                        self.start_cli_detection();
                         self.ai.add_cli_open = false;
                         self.ai_save_config();
                     }
                 });
             }
+            if self.ai.cli_rx.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(text::get("AI_CLI_CHECKING"));
+                });
+            } else if !self.ai.cli_detections.iter().any(|d| d.available) {
+                ui.label(text::get("AI_CLI_NONE"));
+            }
+            let active = self.ai.config.active_cli().map(|c| c.id.clone()).unwrap_or_default();
             for det in &self.ai.cli_detections {
-                let is_sel = self.ai.config.active_cli_id == det.id;
+                let is_sel = active == det.id;
                 let status = if det.available {
                     format!(
                         "{} {}",
@@ -873,6 +987,8 @@ impl EditorApp {
             (AiFeature::SpacingFeedback, "AI_FEAT_SPACING_NAME", "AI_FEAT_SPACING_DESC", "AI_FEAT_SPACING_USE"),
             (AiFeature::ExplainFinding, "AI_FEAT_EXPLAIN_NAME", "AI_FEAT_EXPLAIN_DESC", "AI_FEAT_EXPLAIN_USE"),
             (AiFeature::PhotoGuess, "AI_FEAT_PHOTO_NAME", "AI_FEAT_PHOTO_DESC", "AI_FEAT_PHOTO_USE"),
+            (AiFeature::Consistency, "AI_FEAT_CONSIST_NAME", "AI_FEAT_CONSIST_DESC", "AI_FEAT_CONSIST_USE"),
+            (AiFeature::Kerning, "AI_FEAT_KERN_NAME", "AI_FEAT_KERN_DESC", "AI_FEAT_KERN_USE"),
         ] {
             ui.add_space(4.0);
             let mut on = self.ai.config.features.is_on(f);

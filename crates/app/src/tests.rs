@@ -208,6 +208,7 @@ fn t121_and_t122_cli_detect_and_provider_switch_reset() {
         command: "zztest-nonexistent-cli-xyz".into(),
         version_args: vec!["--version".into()],
         prompt_args: vec![],
+        prompt_stdin: false,
     }];
     let det = font_editor_agent::providers::detect_clis(&clis);
     assert_eq!(det.len(), 1);
@@ -1505,6 +1506,7 @@ fn t211_blocker_matrix() {
             command: "t66-cli".into(),
             version_args: vec![],
             prompt_args: vec![],
+            prompt_stdin: false,
         }];
         app.ai.config.active_cli_id = "t66-cli".into();
         app.ai.cli_detections = vec![CliDetection {
@@ -1604,7 +1606,7 @@ fn t215_spacing_in_cli_mode_is_refused_with_no_vision() {
     let (url, _c) = t66_counting_server();
     let mut app = t66_app_with_ready_byok(&url);
     app.ai.config.mode = AiEngineMode::Cli;
-    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![] }];
+    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: false }];
     app.ai.config.active_cli_id = "c".into();
     app.ai.cli_detections = vec![CliDetection { id: "c".into(), name: "c".into(), command: "c".into(), available: true, version: None }];
     app.request_spacing_critique();
@@ -2249,4 +2251,525 @@ fn t236_ask_ai_prompt_carries_code_name_and_explanation() {
         }
     }
     text::set_english(false);
+}
+
+// ---- 0.6.11: the command search list scrolls (T-238, T-239) ----
+
+/// One frame of the command search at `size`. Returns every painted text with
+/// its rectangle, only if it is inside its clip rectangle, plus the window rectangle.
+fn palette_frame(app: &mut EditorApp, ctx: &egui::Context, size: Vec2, time: f64, events: Vec<egui::Event>) -> (Vec<(String, Rect)>, Rect) {
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        time: Some(time),
+        events,
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.command_overlays(ui.ctx()));
+    output.textures_delta.clear();
+    let mut texts = vec![];
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(t) = &clipped.shape {
+            let rect = t.visual_bounding_rect();
+            if clipped.clip_rect.expand(1.0).contains_rect(rect) {
+                texts.push((t.galley.text().to_owned(), rect));
+            }
+        }
+    }
+    let window = ctx.memory(|m| m.area_rect(egui::Id::unique("command-search"))).unwrap_or(Rect::NOTHING);
+    (texts, window)
+}
+
+fn palette_labels(app: &EditorApp) -> Vec<(&'static str, String)> {
+    commands::COMMANDS.iter().filter(|c| commands::available(c, app.stage.settings.pro))
+        .map(|c| (c.id, format!("{}   {}", commands::plain(c.key), c.shortcut))).collect()
+}
+
+fn wheel(at: Pos2, dy: f32) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(at),
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, source: egui::MouseWheelSource::Wheel, delta: Vec2::new(0.0, dy), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE },
+    ]
+}
+
+#[test]
+fn t238_command_search_fits_the_window_and_scrolls_to_the_last_command() {
+    for size in [Vec2::new(1920.0, 1080.0), Vec2::new(1366.0, 768.0), Vec2::new(900.0, 500.0)] {
+        let mut app = EditorApp::default();
+        app.stage.palette = true;
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut step = |app: &mut EditorApp, events| { time += 0.05; palette_frame(app, &ctx, size, time, events) };
+        for _ in 0..4 { step(&mut app, vec![]); }
+        let labels = palette_labels(&app);
+        let (_, last) = labels.last().unwrap().clone();
+        let (texts, window) = step(&mut app, vec![]);
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        assert!(screen.contains_rect(window), "{size:?}: window {window:?} leaves the screen");
+        assert!(texts.iter().any(|(t, _)| *t == labels[0].1), "{size:?}: first command not visible");
+        let title = text::SEARCH_COMMAND();
+        assert!(texts.iter().filter(|(t, _)| t == title).count() >= 2, "{size:?}: title or search field not visible");
+
+        for _ in 0..60 { step(&mut app, wheel(window.center(), -200.0)); }
+        for _ in 0..20 { step(&mut app, vec![]); }
+        let (texts, window) = step(&mut app, vec![]);
+        assert!(screen.contains_rect(window), "{size:?}: window {window:?} leaves the screen after scrolling");
+        assert!(texts.iter().any(|(t, r)| *t == last && screen.contains_rect(*r)), "{size:?}: last command '{last}' not reachable");
+        assert!(texts.iter().filter(|(t, _)| t == title).count() >= 2, "{size:?}: title or search field scrolled away");
+
+        // The last enabled command on screen takes a click.
+        let (id, rect) = labels.iter().rev()
+            .filter(|(id, _)| app.command_enabled(id))
+            .find_map(|(id, l)| texts.iter().find(|(t, _)| t == l).map(|(_, r)| (*id, *r)))
+            .expect("an enabled command is visible at the bottom");
+        let press = |pressed| egui::Event::PointerButton { pos: rect.center(), button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        step(&mut app, vec![egui::Event::PointerMoved(rect.center())]);
+        step(&mut app, vec![press(true)]);
+        step(&mut app, vec![press(false)]);
+        assert!(!app.stage.palette, "{size:?}: click on '{id}' did not run it");
+    }
+}
+
+#[test]
+fn t239_command_search_returns_to_the_top_on_new_text_and_reopen() {
+    let size = Vec2::new(1366.0, 768.0);
+    let mut app = EditorApp::default();
+    app.stage.palette = true;
+    let ctx = egui::Context::default();
+    let mut time = 0.0;
+    let mut step = |app: &mut EditorApp, events| { time += 0.05; palette_frame(app, &ctx, size, time, events) };
+    let shows = |texts: &[(String, Rect)], label: &str| texts.iter().any(|(t, _)| t == label);
+    let first = palette_labels(&app)[0].1.clone();
+    for _ in 0..4 { step(&mut app, vec![]); }
+    let to_bottom = |app: &mut EditorApp, step: &mut dyn FnMut(&mut EditorApp, Vec<egui::Event>) -> (Vec<(String, Rect)>, Rect)| {
+        for _ in 0..60 { step(app, wheel(Pos2::new(683.0, 400.0), -200.0)); }
+        for _ in 0..20 { step(app, vec![]); }
+        step(app, vec![]).0
+    };
+
+    let texts = to_bottom(&mut app, &mut step);
+    assert!(!shows(&texts, &first), "the list did not scroll");
+
+    // New text: results start at the top. "a" matches far more commands than fit.
+    step(&mut app, vec![egui::Event::Text("a".into())]);
+    assert_eq!(app.stage.query, "a");
+    for _ in 0..3 { step(&mut app, vec![]); }
+    let first_a = commands::COMMANDS.iter().filter(|c| commands::available(c, app.stage.settings.pro))
+        .find(|c| [true, false].iter().any(|en| text::in_language(c.key, *en).to_lowercase().contains('a')))
+        .map(|c| format!("{}   {}", commands::plain(c.key), c.shortcut)).unwrap();
+    assert!(shows(&step(&mut app, vec![]).0, &first_a), "results do not start at the top");
+
+    // Close at the bottom and reopen: top again.
+    to_bottom(&mut app, &mut step);
+    app.stage.palette = false;
+    for _ in 0..2 { step(&mut app, vec![]); }
+    app.stage.palette = true;
+    app.stage.query.clear();
+    for _ in 0..4 { step(&mut app, vec![]); }
+    assert!(shows(&step(&mut app, vec![]).0, &first), "reopened list does not start at the top");
+}
+
+#[test]
+fn t246_detection_result_selects_a_ready_cli_and_explains_an_empty_one() {
+    use font_editor_agent::providers::*;
+    let mut app = EditorApp::default();
+    app.ai.config = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+    app.ai.config.mode = AiEngineMode::Cli;
+    app.ai.cli_checked = true;
+    let ctx = egui::Context::default();
+    let found = |claude: bool, codex: bool| -> Vec<CliDetection> {
+        [("claude", claude), ("codex", codex)].iter().map(|(id, available)| CliDetection {
+            id: id.to_string(), name: id.to_string(), command: id.to_string(), available: *available, version: None,
+        }).collect()
+    };
+    fn collect(shape: &egui::Shape, out: &mut String) {
+        match shape {
+            egui::Shape::Text(t) => { out.push_str(&t.galley.job.text); out.push('\n'); }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+    let show = |app: &mut EditorApp| -> String {
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 2000.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            app.poll_ai_background(&ui.ctx().clone());
+            app.ai_settings_ui(ui);
+        });
+        out.textures_delta.clear();
+        let mut all = String::new();
+        out.shapes.iter().for_each(|s| collect(&s.shape, &mut all));
+        all
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.ai.cli_rx = Some(rx);
+    let text_now = show(&mut app);
+    assert!(text_now.contains(text::get("AI_CLI_CHECKING")), "{text_now}");
+    assert!(!text_now.contains(text::get("AI_CLI_NONE")));
+
+    tx.send(found(false, false)).unwrap();
+    let text_now = show(&mut app);
+    assert!(text_now.contains(text::get("AI_CLI_NONE")), "{text_now}");
+    assert!(!app.ai_is_inapp_ready());
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.ai.cli_rx = Some(rx);
+    tx.send(found(false, true)).unwrap();
+    let text_now = show(&mut app);
+    assert_eq!(app.ai.config.active_cli_id, "codex");
+    assert!(app.ai_is_inapp_ready());
+    assert!(!text_now.contains(text::get("AI_CLI_NONE")));
+    for name in ["Claude Desktop", "Claude Code", "Codex"] {
+        assert!(text_now.contains(&text::get("AI_MCP_INSTALL").replace("{app}", name)), "{name}");
+    }
+}
+
+#[test]
+fn t249_a_waiting_ai_answer_wakes_the_window_by_itself() {
+    let mut app = EditorApp::default();
+    let ctx = egui::Context::default();
+    let wait = |app: &mut EditorApp| -> std::time::Duration {
+        let mut delay = std::time::Duration::MAX;
+        // The first frames of a context ask for a repaint on their own.
+        for _ in 0..4 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.poll_ai_background(&ui.ctx().clone()));
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        delay
+    };
+    assert!(wait(&mut app) > std::time::Duration::from_secs(1), "idle app must not keep repainting");
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.ai.bg_rx = Some(rx);
+    app.ai.tutor_busy = true;
+    assert!(wait(&mut app) <= std::time::Duration::from_millis(200), "no wake-up while waiting");
+
+    tx.send(ai_ui::BgTaskResult::TutorReady(Ok(("jawaban".into(), 0)))).unwrap();
+    wait(&mut app);
+    assert_eq!(app.ai.tutor_answer, "jawaban");
+    assert!(!app.ai.tutor_busy);
+}
+
+// ---------------------------------------------------------------------------
+// P1: safe draft cycle for style consistency (F2) and one-click kerning (F3).
+// ---------------------------------------------------------------------------
+mod p1_assist {
+    use super::*;
+    use crate::ai_drafts::DraftKind;
+    use font_editor_core::{rectangle, Glyph};
+    use font_editor_agent::providers::*;
+
+    fn boxg(x0: f64, y0: f64, x1: f64, y1: f64, w: f64) -> Glyph {
+        Glyph { contours: vec![rectangle((x0, y0).into(), (x1, y1).into())], width: w, ..Default::default() }
+    }
+
+    /// H I L E sit on the baseline at 700; T is shifted up by 40 (a real, safely fixable violation).
+    fn app_with_fixture() -> EditorApp {
+        let mut app = EditorApp::default();
+        let list = [
+            ('H', boxg(60.0, 0.0, 440.0, 700.0, 500.0)),
+            ('I', boxg(60.0, 0.0, 160.0, 700.0, 220.0)),
+            ('L', boxg(60.0, 0.0, 380.0, 700.0, 440.0)),
+            ('E', boxg(60.0, 0.0, 400.0, 700.0, 460.0)),
+            ('T', boxg(30.0, 40.0, 470.0, 740.0, 500.0)),
+        ];
+        for (ch, g) in list {
+            let n = app.document.ensure_char(ch);
+            app.document.set_model(&n, &g).unwrap();
+        }
+        app.spacing.text = "HIL".into();
+        app
+    }
+
+    fn snapshot(app: &EditorApp) -> (Vec<(String, u64)>, String) {
+        let mut names = app.document.names();
+        names.sort();
+        let g = names
+            .into_iter()
+            .filter_map(|n| app.get_named_glyph_model(&n).map(|m| (n, crate::spacing::glyph_fingerprint(&m))))
+            .collect();
+        (g, format!("{:?}", app.spacing.kern_model))
+    }
+
+    fn ready_cli(app: &mut EditorApp) {
+        app.ai.config = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.cli_checked = true;
+        let id = app.ai.config.active_cli().map(|c| c.id.clone()).expect("a CLI preset");
+        app.ai.cli_detections = vec![CliDetection { id: id.clone(), name: id.clone(), command: id, available: true, version: None }];
+    }
+
+    #[test]
+    fn t_f3a_kerning_draft_matches_the_local_engine_and_preview_changes_nothing() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        let before = snapshot(&app);
+        app.assist_build_draft(DraftKind::Kerning);
+        let d = app.assist.draft.clone().unwrap();
+        assert!(!d.proposals.is_empty());
+        let upm = app.document.upm();
+        for p in d.proposals.iter().filter(|p| p.applicable()) {
+            let l = app.get_named_glyph_model(&p.left).unwrap();
+            let r = app.get_named_glyph_model(&p.right).unwrap();
+            let ignore = if app.stage.settings.pro { app.spacing.kern_ignore_below } else { 0 };
+            let expect = font_editor_core::kern_to_gap(&l, &r, p.old_value, app.spacing.kern_target, ignore, upm);
+            assert_eq!(Some(p.new_value), expect, "{} {}", p.left, p.right);
+        }
+        assert_eq!(before, snapshot(&app), "building a draft must not touch the font");
+        assert!(app.spacing.past.is_empty());
+    }
+
+    #[test]
+    fn t_f3b_subset_apply_and_one_undo_restores_everything() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        let n_ok = app.assist.draft.as_ref().unwrap().proposals.iter().filter(|p| p.applicable()).count();
+        assert!(n_ok >= 2, "need two pairs for a subset test, got {n_ok}");
+        // Keep only the first applicable pair.
+        {
+            let d = app.assist.draft.as_mut().unwrap();
+            let mut seen = false;
+            for (p, s) in d.proposals.iter().zip(d.selected.iter_mut()) {
+                *s = p.applicable() && !seen;
+                if p.applicable() {
+                    seen = true;
+                }
+            }
+        }
+        let first = app.assist.draft.as_ref().unwrap().proposals.iter().find(|p| p.applicable()).cloned().unwrap();
+        let before = snapshot(&app);
+        let changed = app.assist_apply().unwrap();
+        assert_eq!(changed, 1);
+        assert_ne!(before, snapshot(&app));
+        let got = app.spacing.kern_model.resolve(&first.left, &first.right).value;
+        assert_eq!(got, first.new_value);
+        assert_eq!(app.spacing.past.len(), 1, "exactly one undo step");
+        assert!(app.undo_spacing());
+        assert_eq!(before, snapshot(&app), "one undo restores the state before Apply");
+    }
+
+    #[test]
+    fn t_f3c_apply_with_nothing_selected_fails_closed() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        for s in app.assist.draft.as_mut().unwrap().selected.iter_mut() {
+            *s = false;
+        }
+        let before = snapshot(&app);
+        assert!(app.assist_apply().is_err());
+        assert_eq!(before, snapshot(&app));
+        assert!(app.spacing.past.is_empty());
+    }
+
+    #[test]
+    fn t_f2_consistency_flags_the_tall_t_and_apply_is_one_undo() {
+        let mut app = app_with_fixture();
+        app.assist_build_draft(DraftKind::Consistency);
+        let d = app.assist.draft.clone().unwrap();
+        let t = d.findings.iter().find(|f| f.glyph == "T" && f.metric == font_editor_core::consistency::Metric::Top);
+        let t = t.expect("T top finding");
+        assert!(t.value > t.reference_value);
+        let before = snapshot(&app);
+        // Preview only: nothing changed yet.
+        assert_eq!(before, snapshot(&app));
+        let n = app.assist_apply().unwrap_or_else(|e| panic!("apply: {e}; findings={:?} sel={:?}", d.findings.iter().map(|f| (f.glyph.clone(), f.fix.is_some(), f.severity)).collect::<Vec<_>>(), d.selected));
+        assert!(n >= 1);
+        let top = app.get_named_glyph_model("T").unwrap().bounds().unwrap().y1;
+        assert!((top - 700.0).abs() < 1.0, "T top is now {top}");
+        assert_eq!(app.spacing.past.len(), 1);
+        assert!(app.undo_spacing());
+        assert_eq!(before, snapshot(&app));
+    }
+
+    #[test]
+    fn t_f2_two_findings_on_one_glyph_report_fixes_not_glyphs() {
+        let mut app = app_with_fixture();
+        app.assist_build_draft(DraftKind::Consistency);
+        let d = app.assist.draft.clone().unwrap();
+        let on_t = d.findings.iter().zip(&d.selected).filter(|(f, s)| **s && f.glyph == "T" && f.fix.is_some()).count();
+        assert_eq!(on_t, 2, "fixture has two fixable findings on T");
+        let glyphs = app.assist_apply().unwrap();
+        assert_eq!(glyphs, 1, "both fixes land on the one glyph T");
+        let b = app.get_named_glyph_model("T").unwrap().bounds().unwrap();
+        assert!((b.y1 - 700.0).abs() < 1.0 && b.y0.abs() < 1.0, "both edges fixed: {} {}", b.y0, b.y1);
+        let want = crate::text::get("ASSIST_APPLIED_FIXES").replace("{n}", "2").replace("{g}", "1");
+        assert_eq!(app.status, want);
+    }
+
+    #[test]
+    fn t_x1_unusable_answers_never_change_the_font() {
+        for bad in ["", "not json at all", "{\"unrelated\": 1}", &"x".repeat(70_000)] {
+            let mut app = app_with_fixture();
+            app.spacing.kern_scope = 1;
+            ready_cli(&mut app);
+            app.assist_build_draft(DraftKind::Kerning);
+            let before = snapshot(&app);
+            app.assist.mock_answer = Some(Ok((bad.to_string(), 0)).map(|(t, _)| t));
+            let ctx = egui::Context::default();
+            app.assist_request_ai(&ctx);
+            app.poll_ai_background(&ctx);
+            let d = app.assist.draft.as_ref().unwrap();
+            assert!(!d.ai_running);
+            assert!(!d.ai_error.is_empty(), "error shown for {:?}", &bad[..bad.len().min(20)]);
+            assert_eq!(before, snapshot(&app));
+        }
+    }
+
+    #[test]
+    fn t_x2_failed_request_and_cancel_leave_the_draft_and_font_alone() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        ready_cli(&mut app);
+        app.assist_build_draft(DraftKind::Kerning);
+        let before = snapshot(&app);
+        app.assist.mock_answer = Some(Err("network down".into()));
+        let ctx = egui::Context::default();
+        app.assist_request_ai(&ctx);
+        app.poll_ai_background(&ctx);
+        assert_eq!(app.assist.draft.as_ref().unwrap().ai_error, "network down");
+        assert!(!app.ai.assist_busy);
+        // Cancel while running: the late answer is dropped.
+        app.assist.mock_answer = Some(Ok("{}".into()));
+        app.assist_request_ai(&ctx);
+        assert!(app.ai.assist_busy);
+        app.assist_cancel_ai();
+        assert!(!app.ai.assist_busy);
+        app.poll_ai_background(&ctx);
+        assert_eq!(before, snapshot(&app));
+        assert!(app.assist.draft.as_ref().unwrap().ai_summary.is_empty());
+    }
+
+    #[test]
+    fn t_x3_stale_draft_is_rejected() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        assert!(!app.assist_draft_is_stale());
+        // The user edits a glyph after the draft was made.
+        let n = app.document.find_char('H').unwrap();
+        app.document.set_model(&n, &boxg(80.0, 0.0, 420.0, 700.0, 500.0)).unwrap();
+        app.set_named_glyph_model(&n, boxg(80.0, 0.0, 420.0, 700.0, 500.0));
+        assert!(app.assist_draft_is_stale());
+        let before = snapshot(&app);
+        assert!(app.assist_apply().is_err());
+        assert_eq!(before, snapshot(&app));
+        assert!(app.spacing.past.is_empty());
+        // Kerning edits also invalidate the draft.
+        app.assist_build_draft(DraftKind::Kerning);
+        let b = app.spacing.kern_model.clone();
+        let mut a = b.clone();
+        a.set_effective("H", "I", 40, app.document.upm()).unwrap(); assert_ne!(a, b);
+        app.spacing.kern_model = a.clone();
+        app.record_spacing_kern_edit(b, a);
+        assert!(app.assist_draft_is_stale());
+    }
+
+    #[test]
+    fn t_x4_payload_holds_only_the_selected_context() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 0;
+        app.spacing.selected_pair = Some(0); // H + I only
+        app.path = "C:/Users/secret-name/Private Font.ufo".into();
+        app.assist_build_draft(DraftKind::Kerning);
+        let (prompt, asked) = app.assist_prompt_and_asked().unwrap();
+        assert_eq!(asked, vec![("H".to_string(), "I".to_string())]);
+        assert!(!prompt.contains("secret-name") && !prompt.contains("Private Font"));
+        assert!(!prompt.contains("\"E\"") && !prompt.contains("\"T\""), "unselected glyphs stay out");
+        assert!(prompt.matches("<data>").count() >= 1);
+    }
+
+    #[test]
+    fn t_x5_answer_is_polled_into_the_draft_without_input_and_without_auto_apply() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        ready_cli(&mut app);
+        // Even in AutoPro the draft is never applied by itself.
+        app.assist_build_draft(DraftKind::Kerning);
+        let before = snapshot(&app);
+        let id = app.assist.draft.as_ref().unwrap().id;
+        let first = app.assist.draft.as_ref().unwrap().proposals.iter().find(|p| p.applicable()).cloned().unwrap();
+        let answer = format!(
+            "{{\"summary\":\"HI looks tight\",\"order\":[[\"{}\",\"{}\"]],\"notes\":[{{\"left\":\"{}\",\"right\":\"{}\",\"note\":\"gap is small\",\"new_value\":99999}}]}}",
+            first.left, first.right, first.left, first.right
+        );
+        app.assist.mock_answer = Some(Ok(answer));
+        let ctx = egui::Context::default();
+        app.assist_request_ai(&ctx);
+        assert!(app.assist.draft.as_ref().unwrap().ai_running);
+        // One poll, no pointer or key event involved.
+        app.poll_ai_background(&ctx);
+        let d = app.assist.draft.as_ref().unwrap();
+        assert_eq!(d.id, id);
+        assert!(!d.ai_running);
+        assert_eq!(before, snapshot(&app), "AI answer never applies anything");
+        let p = d.proposals.iter().find(|p| p.key == first.key).unwrap();
+        assert_eq!(p.new_value, first.new_value, "AI numbers are ignored");
+    }
+
+    #[test]
+    fn late_answer_for_a_replaced_draft_is_dropped() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        let old = app.assist.draft.as_ref().unwrap().id;
+        app.assist_build_draft(DraftKind::Kerning);
+        let new = app.assist.draft.as_ref().unwrap().id;
+        assert_ne!(old, new);
+        app.assist_receive(old, DraftKind::Kerning, Ok(("{\"summary\":\"old\"}".into(), 0)));
+        assert!(app.assist.draft.as_ref().unwrap().ai_summary.is_empty());
+    }
+
+    #[test]
+    fn no_ai_configured_gives_a_hint_but_the_local_draft_still_works() {
+        let mut app = app_with_fixture();
+        app.spacing.kern_scope = 1;
+        app.assist_build_draft(DraftKind::Kerning);
+        let ctx = egui::Context::default();
+        app.assist_request_ai(&ctx);
+        let d = app.assist.draft.as_ref().unwrap();
+        assert!(!d.ai_error.is_empty());
+        assert!(!d.proposals.is_empty());
+        assert!(!app.ai.assist_busy);
+    }
+
+    #[test]
+    fn ui_text_exists_in_both_languages() {
+        for k in ["ASSIST_APPLIED", "ASSIST_APPLIED_FIXES", "ASSIST_STALE", "ASSIST_NONE_SELECTED", "ASSIST_APPLY_FAILED", "ASSIST_NOTHING_TO_SEND"] {
+            let en = text::in_language(k, true);
+            let id = text::in_language(k, false);
+            assert!(!en.is_empty() && !id.is_empty(), "{k}");
+            assert_ne!(en, id, "{k} should be translated");
+        }
+    }
+
+    /// Writes the QA fixture project. Run by hand:
+    /// `AKSERA_FIXTURE_OUT=<dir>/ZZTest-ai-p1.ufo cargo test -p font-editor-app write_qa_fixture -- --ignored`
+    #[test]
+    #[ignore]
+    fn write_qa_fixture() {
+        let Some(out) = std::env::var_os("AKSERA_FIXTURE_OUT") else { return };
+        let mut app = EditorApp::default();
+        let tri = |w: f64, up: bool| {
+            let pts: [(f64, f64); 3] = if up { [(20.0, 0.0), (w - 20.0, 0.0), (w / 2.0, 700.0)] } else { [(20.0, 700.0), (w - 20.0, 700.0), (w / 2.0, 0.0)] };
+            let nodes = pts.iter().map(|p| font_editor_core::Node::corner((*p).into())).collect();
+            Glyph { contours: vec![font_editor_core::Contour { nodes, closed: true }], width: w, ..Default::default() }
+        };
+        let list = [
+            ('H', boxg(60.0, 0.0, 440.0, 700.0, 500.0)),
+            ('I', boxg(60.0, 0.0, 160.0, 700.0, 220.0)),
+            ('L', boxg(60.0, 0.0, 380.0, 700.0, 440.0)),
+            ('E', boxg(60.0, 0.0, 400.0, 700.0, 460.0)),
+            ('F', boxg(60.0, 0.0, 380.0, 700.0, 440.0)),
+            ('T', boxg(30.0, 40.0, 470.0, 740.0, 500.0)),
+            ('A', tri(560.0, true)),
+            ('V', tri(560.0, false)),
+        ];
+        for (ch, g) in list {
+            let n = app.document.ensure_char(ch);
+            app.document.set_model(&n, &g).unwrap();
+        }
+        app.document.save_project(std::path::Path::new(&out)).unwrap();
+    }
 }

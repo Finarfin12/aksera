@@ -43,14 +43,16 @@
       "name": "Claude Code",
       "command": "claude",
       "version_args": ["--version"],
-      "prompt_args": ["-p", "--output-format", "text"]
+      "prompt_args": ["-p", "--safe-mode", "--tools", "", "--no-session-persistence"],
+      "prompt_stdin": true
     },
     {
       "id": "codex",
       "name": "Codex CLI",
       "command": "codex",
       "version_args": ["--version"],
-      "prompt_args": ["exec"]
+      "prompt_args": ["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-"],
+      "prompt_stdin": true
     },
     {
       "id": "gemini",

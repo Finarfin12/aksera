@@ -15,6 +15,8 @@ pub use spacing::*;
 
 pub mod boolean;
 pub mod check;
+pub mod consistency;
+pub mod kerning_draft;
 pub mod cleanup;
 pub mod freehand;
 pub mod style;

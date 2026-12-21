@@ -116,7 +116,7 @@ impl Default for SpacingState {
     }
 }
 
-fn glyph_fingerprint(g: &Glyph) -> u64 {
+pub(crate) fn glyph_fingerprint(g: &Glyph) -> u64 {
     let mut h = DefaultHasher::new();
     g.width.to_bits().hash(&mut h);
     g.contours.len().hash(&mut h);
@@ -461,11 +461,34 @@ impl EditorApp {
         let fallback_y = baseline_y + px_size * 0.18;
         let mut x = rect.left() + 14.0;
         let ink = ui.visuals().text_color();
+        let mut clicked: Option<char> = None;
+        let pointer_in_strip = ui.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos())).is_some_and(|pt| rect.contains(pt));
         for (i, &ch) in chars.iter().enumerate() {
             if x > rect.right() - 10.0 {
                 break;
             }
             let (name, _, has_shape, segs) = &seen[&ch];
+            let x_start = x;
+            let step = if name.is_some() { advances[i] * scale } else { upm * 0.5 * scale };
+            let kind = match (name.is_some(), *has_shape) {
+                (true, true) => "PREVIEW_CHAR_DRAWN",
+                (true, false) => "PREVIEW_CHAR_EMPTY",
+                (false, _) => "PREVIEW_CHAR_MISSING",
+            };
+            if preview_char_is_clickable(ch, name.is_some()) && step > 1.0 {
+                let cell = Rect::from_min_max(Pos2::new(x_start, rect.top() + 14.0), Pos2::new((x_start + step).min(rect.right()), rect.bottom()));
+                // Letters get a widget only while the pointer is over the strip (a mouse always
+                // arrives first), which keeps a 200-letter preview cheap during canvas edits.
+                if pointer_in_strip {
+                    let resp = ui
+                        .interact(cell, ui.scope_id().with(("preview-char", i)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(text::get(kind).replace("{c}", &ch.to_string()));
+                    if resp.clicked() {
+                        clicked = Some(ch);
+                    }
+                }
+            }
             if name.is_some() {
                 if *has_shape {
                     for (a, b) in segs {
@@ -487,7 +510,16 @@ impl EditorApp {
             }
             x += w;
         }
+        if let Some(ch) = clicked {
+            self.open_char(ch);
+        }
     }
+}
+
+/// A preview letter can be clicked to open (or add) its glyph: any visible letter, digit or
+/// punctuation mark that exists in the font, or can sensibly be added to it.
+fn preview_char_is_clickable(ch: char, in_font: bool) -> bool {
+    !ch.is_whitespace() && !ch.is_control() && (in_font || ch.is_alphanumeric() || ch.is_ascii_punctuation())
 }
 
 fn draw_preview_fallback(
@@ -722,5 +754,73 @@ mod stage3_undo_tests {
         assert_eq!(rects2, 0);
         assert!(lines2 > lines, "drawing 'b' should add contour line segments");
         assert!(!texts2.iter().any(|(t, _, _)| t == "b"), "'b' should no longer emit fallback text");
+    }
+
+    #[test]
+    fn t165_measure_and_ruler_toolbar_icons_are_not_swapped() {
+        // Ruler (guideline) uses the ruler; Measure (distance and angle) uses the dividers.
+        assert_eq!(commands::command("ruler").icon, egui_phosphor::regular::RULER);
+        assert_eq!(commands::command("measure").icon, egui_phosphor::regular::COMPASS_TOOL);
+        assert_ne!(commands::command("ruler").icon, commands::command("measure").icon);
+    }
+
+    #[test]
+    fn t166_preview_letter_hints_and_click_opens_glyph() {
+        for lang in [false, true] {
+            for k in ["PREVIEW_CHAR_DRAWN", "PREVIEW_CHAR_EMPTY", "PREVIEW_CHAR_MISSING"] {
+                let s = text::in_language(k, lang);
+                assert!(s.contains("{c}"), "{k} must name the letter");
+                let low = s.to_lowercase();
+                assert!(!low.contains("opsional") && !low.contains("default") && !low.contains("optional"), "forbidden word in {k}: {s}");
+            }
+        }
+        assert!(preview_char_is_clickable('T', true));
+        assert!(preview_char_is_clickable('Q', false));
+        assert!(!preview_char_is_clickable(' ', true));
+        assert!(!preview_char_is_clickable('\u{E000}', false));
+
+        // Regression for the "empty box at T" report: a T whose only contour is a rectangle is a
+        // drawn glyph, so it is drawn as an outline (4 lines, no gray fallback letter) and the
+        // letters after it still follow its advance.
+        let mut a = EditorApp::default();
+        let gt = a.document.ensure_char('T');
+        let mut glyph_t = Glyph::default();
+        glyph_t.width = 500.0;
+        glyph_t.contours.push(font_editor_core::rectangle((30.0, 40.0).into(), (470.0, 740.0).into()));
+        a.set_named_glyph_model(&gt, glyph_t);
+        a.spacing.text = "Th".to_string();
+        a.spacing.preview_same = true;
+
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 120.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw_input.clone(), |ui| {
+            a.draw_preview_strip(ui);
+        });
+        out.textures_delta.clear();
+        let (mut texts, mut rects, mut lines) = (Vec::new(), 0, 0);
+        collect_shapes_flat(&out.shapes, &mut texts, &mut rects, &mut lines);
+        assert!(lines >= 4, "T must be drawn from its contour");
+        assert!(!texts.iter().any(|(t, _, _)| t == "T"), "drawn T must not fall back to gray text");
+        assert!(texts.iter().any(|(t, _, _)| t == "h"), "undrawn h stays gray fallback text");
+
+        // Clicking the T cell opens glyph T.
+        a.active_name = "a".to_string();
+        let click_at = Pos2::new(14.0 + 20.0, 70.0);
+        let ev = |pressed: bool| egui::Event::PointerButton {
+            pos: click_at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for events in [vec![egui::Event::PointerMoved(click_at)], vec![ev(true)], vec![ev(false)]] {
+            let input = egui::RawInput { events, ..raw_input.clone() };
+            let _ = ctx.run_ui(input, |ui| {
+                a.draw_preview_strip(ui);
+            });
+        }
+        assert_eq!(a.active_name, gt, "clicking T in the preview must open the T glyph");
     }
 }

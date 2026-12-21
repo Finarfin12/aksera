@@ -482,6 +482,10 @@ impl EditorApp {
                 ui.small(&self.spacing.last_summary);
             }
         });
+        self.card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            self.assist_dock_card(ui);
+        });
     }
 
     pub fn spacing_workspace_ui(&mut self, ui: &mut egui::Ui) {

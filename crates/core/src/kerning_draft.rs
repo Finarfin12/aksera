@@ -81,10 +81,16 @@ pub fn build_kern_proposals(
         p.gap_before = pair_min_gap(&lg, &rg, res.value as f64);
         match kern_to_gap(&lg, &rg, res.value, target_gap, ignore_below, upm) {
             None => p.skip = Some(SkipReason::NoMeasurableShape),
-            Some(v) if v == res.value || KerningModel::validate_value(v, upm).is_err() => p.skip = Some(SkipReason::NoChange),
+            Some(v) if v == res.value || KerningModel::validate_value(v, upm).is_err() => {
+                p.skip = Some(SkipReason::NoChange)
+            }
             Some(v) => {
                 p.new_value = v;
-                let rule = if res.level == KerningLevel::None { (l.clone(), r.clone()) } else { res.key.clone() };
+                let rule = if res.level == KerningLevel::None {
+                    (l.clone(), r.clone())
+                } else {
+                    res.key.clone()
+                };
                 match claimed.get(&rule) {
                     Some(&other) if other != v => p.skip = Some(SkipReason::GroupConflict),
                     _ => {
@@ -100,7 +106,11 @@ pub fn build_kern_proposals(
 
 /// Applies the chosen proposals to a copy of the model. All or nothing: on any error
 /// the original model is untouched and the error names the pair.
-pub fn apply_kern_proposals(model: &KerningModel, chosen: &[&KernProposal], upm: i32) -> Result<KerningModel, String> {
+pub fn apply_kern_proposals(
+    model: &KerningModel,
+    chosen: &[&KernProposal],
+    upm: i32,
+) -> Result<KerningModel, String> {
     let mut next = model.clone();
     for p in chosen {
         if !p.applicable() {
@@ -108,14 +118,21 @@ pub fn apply_kern_proposals(model: &KerningModel, chosen: &[&KernProposal], upm:
         }
         let now = next.resolve(&p.left, &p.right).value;
         if now != model.resolve(&p.left, &p.right).value && now != p.new_value {
-            return Err(format!("{}|{}: changed by another selected pair", p.left, p.right));
+            return Err(format!(
+                "{}|{}: changed by another selected pair",
+                p.left, p.right
+            ));
         }
-        next.set_effective(&p.left, &p.right, p.new_value, upm).map_err(|e| format!("{}|{}: {e}", p.left, p.right))?;
+        next.set_effective(&p.left, &p.right, p.new_value, upm)
+            .map_err(|e| format!("{}|{}: {e}", p.left, p.right))?;
     }
     for p in chosen {
         let got = next.resolve(&p.left, &p.right).value;
         if got != p.new_value {
-            return Err(format!("{}|{}: result {got} differs from planned {}", p.left, p.right, p.new_value));
+            return Err(format!(
+                "{}|{}: result {got} differs from planned {}",
+                p.left, p.right, p.new_value
+            ));
         }
     }
     Ok(next)
@@ -127,7 +144,11 @@ mod tests {
     use crate::{rectangle, Point};
 
     fn rect(x0: f64, x1: f64, w: f64) -> Glyph {
-        Glyph { contours: vec![rectangle(Point::new(x0, 0.0), Point::new(x1, 700.0))], width: w, ..Default::default() }
+        Glyph {
+            contours: vec![rectangle(Point::new(x0, 0.0), Point::new(x1, 700.0))],
+            width: w,
+            ..Default::default()
+        }
     }
     fn fonts(n: &str) -> Option<Glyph> {
         match n {
@@ -148,13 +169,23 @@ mod tests {
         assert_eq!(Some(ps[0].new_value), kern_to_gap(&a, &v, 0, 80.0, 0, 1000));
         assert!(ps[0].applicable());
         // deterministic
-        assert_eq!(ps, build_kern_proposals(&m, &fonts, &[pr("A", "V")], 80.0, 0, 1000));
+        assert_eq!(
+            ps,
+            build_kern_proposals(&m, &fonts, &[pr("A", "V")], 80.0, 0, 1000)
+        );
     }
 
     #[test]
     fn t_f3b_missing_shape_is_skipped_with_reason_not_zero() {
         let m = KerningModel::default();
-        let ps = build_kern_proposals(&m, &fonts, &[pr("A", "zz"), pr("A", "dot"), pr("public.kern1.x", "V")], 80.0, 0, 1000);
+        let ps = build_kern_proposals(
+            &m,
+            &fonts,
+            &[pr("A", "zz"), pr("A", "dot"), pr("public.kern1.x", "V")],
+            80.0,
+            0,
+            1000,
+        );
         assert_eq!(ps[0].skip, Some(SkipReason::MissingGlyph));
         assert_eq!(ps[1].skip, Some(SkipReason::NoMeasurableShape));
         assert_eq!(ps[2].skip, Some(SkipReason::GroupName));
@@ -174,23 +205,36 @@ mod tests {
     #[test]
     fn t_f3b_group_rule_impact_is_reported_and_exception_is_kept() {
         let mut m = KerningModel::default();
-        m.groups.insert("public.kern1.A".into(), vec!["A".into(), "T".into()]);
-        m.groups.insert("public.kern2.V".into(), vec!["V".into(), "o".into()]);
-        m.pairs.insert(("public.kern1.A".into(), "public.kern2.V".into()), -10);
+        m.groups
+            .insert("public.kern1.A".into(), vec!["A".into(), "T".into()]);
+        m.groups
+            .insert("public.kern2.V".into(), vec!["V".into(), "o".into()]);
+        m.pairs
+            .insert(("public.kern1.A".into(), "public.kern2.V".into()), -10);
         m.pairs.insert(("T".into(), "o".into()), -5); // exception
         let ps = build_kern_proposals(&m, &fonts, &[pr("A", "V")], 80.0, 0, 1000);
         assert_eq!(ps[0].level, KerningLevel::GroupGroup);
-        assert!(ps[0].other_affected > 0, "group edit must disclose other pairs");
+        assert!(
+            ps[0].other_affected > 0,
+            "group edit must disclose other pairs"
+        );
         let out = apply_kern_proposals(&m, &[&ps[0]], 1000).unwrap();
-        assert_eq!(out.pairs.get(&("T".to_string(), "o".to_string())), Some(&-5), "exception kept");
+        assert_eq!(
+            out.pairs.get(&("T".to_string(), "o".to_string())),
+            Some(&-5),
+            "exception kept"
+        );
     }
 
     #[test]
     fn t_f3b_conflicting_pairs_in_same_group_do_not_clobber_each_other() {
         let mut m = KerningModel::default();
-        m.groups.insert("public.kern1.A".into(), vec!["A".into(), "T".into()]);
-        m.groups.insert("public.kern2.V".into(), vec!["V".into(), "o".into()]);
-        m.pairs.insert(("public.kern1.A".into(), "public.kern2.V".into()), 0);
+        m.groups
+            .insert("public.kern1.A".into(), vec!["A".into(), "T".into()]);
+        m.groups
+            .insert("public.kern2.V".into(), vec!["V".into(), "o".into()]);
+        m.pairs
+            .insert(("public.kern1.A".into(), "public.kern2.V".into()), 0);
         let wide = |n: &str| match n {
             "T" => Some(rect(0.0, 700.0, 700.0)),
             _ => fonts(n),

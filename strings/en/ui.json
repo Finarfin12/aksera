@@ -668,5 +668,6 @@
   "ASSIST_STALE": "The font changed after this draft was made. Nothing was applied. Refresh the draft.",
   "ASSIST_APPLY_FAILED": "Could not apply. The font was left unchanged.",
   "ASSIST_APPLIED": "Applied {n} changes. Undo reverts them all in one step.",
+  "ASSIST_APPLIED_FIXES": "Fixed {n} findings by changing {g} glyph(s); one fix can close several findings. Undo reverts them all in one step.",
   "ASSIST_NOTHING_TO_SEND": "Nothing to send to the AI."
 }

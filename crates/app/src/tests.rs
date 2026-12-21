@@ -2584,6 +2584,21 @@ mod p1_assist {
     }
 
     #[test]
+    fn t_f2_two_findings_on_one_glyph_report_fixes_not_glyphs() {
+        let mut app = app_with_fixture();
+        app.assist_build_draft(DraftKind::Consistency);
+        let d = app.assist.draft.clone().unwrap();
+        let on_t = d.findings.iter().zip(&d.selected).filter(|(f, s)| **s && f.glyph == "T" && f.fix.is_some()).count();
+        assert_eq!(on_t, 2, "fixture has two fixable findings on T");
+        let glyphs = app.assist_apply().unwrap();
+        assert_eq!(glyphs, 1, "both fixes land on the one glyph T");
+        let b = app.get_named_glyph_model("T").unwrap().bounds().unwrap();
+        assert!((b.y1 - 700.0).abs() < 1.0 && b.y0.abs() < 1.0, "both edges fixed: {} {}", b.y0, b.y1);
+        let want = crate::text::get("ASSIST_APPLIED_FIXES").replace("{n}", "2").replace("{g}", "1");
+        assert_eq!(app.status, want);
+    }
+
+    #[test]
     fn t_x1_unusable_answers_never_change_the_font() {
         for bad in ["", "not json at all", "{\"unrelated\": 1}", &"x".repeat(70_000)] {
             let mut app = app_with_fixture();
@@ -2721,7 +2736,7 @@ mod p1_assist {
 
     #[test]
     fn ui_text_exists_in_both_languages() {
-        for k in ["ASSIST_APPLIED", "ASSIST_STALE", "ASSIST_NONE_SELECTED", "ASSIST_APPLY_FAILED", "ASSIST_NOTHING_TO_SEND"] {
+        for k in ["ASSIST_APPLIED", "ASSIST_APPLIED_FIXES", "ASSIST_STALE", "ASSIST_NONE_SELECTED", "ASSIST_APPLY_FAILED", "ASSIST_NOTHING_TO_SEND"] {
             let en = text::in_language(k, true);
             let id = text::in_language(k, false);
             assert!(!en.is_empty() && !id.is_empty(), "{k}");

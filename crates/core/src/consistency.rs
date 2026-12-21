@@ -6,7 +6,11 @@ use kurbo::Affine;
 /// Shape families. Only glyphs of the same family are ever compared, so I is never
 /// measured against W, and capitals never against lowercase or x-height shapes.
 const FAMILIES: &[(&str, bool, &[&str])] = &[
-    ("caps-flat", false, &["E", "F", "H", "I", "K", "L", "T", "Z"]),
+    (
+        "caps-flat",
+        false,
+        &["E", "F", "H", "I", "K", "L", "T", "Z"],
+    ),
     ("caps-round", true, &["C", "G", "O", "Q", "S", "U"]),
     ("lower-x-flat", false, &["i", "m", "n", "r", "u", "x", "z"]),
     ("lower-x-round", true, &["a", "c", "e", "o", "s"]),
@@ -44,7 +48,14 @@ impl SafeFix {
     pub fn apply(&self, glyph: &mut Glyph) {
         match *self {
             SafeFix::ShiftY(dy) => glyph.transform(Affine::translate((0.0, dy))),
-            SafeFix::Skew(deg) => glyph.transform(Affine::new([1.0, 0.0, deg.to_radians().tan(), 1.0, 0.0, 0.0])),
+            SafeFix::Skew(deg) => glyph.transform(Affine::new([
+                1.0,
+                0.0,
+                deg.to_radians().tan(),
+                1.0,
+                0.0,
+                0.0,
+            ])),
         }
     }
 }
@@ -79,7 +90,10 @@ impl Finding {
 }
 
 pub fn family_of(name: &str) -> Option<(&'static str, bool)> {
-    FAMILIES.iter().find(|(_, _, m)| m.contains(&name)).map(|(f, round, _)| (*f, *round))
+    FAMILIES
+        .iter()
+        .find(|(_, _, m)| m.contains(&name))
+        .map(|(f, round, _)| (*f, *round))
 }
 
 /// Measures one glyph. `None` when it has no outline.
@@ -109,7 +123,9 @@ pub fn measure(glyph: &Glyph) -> Option<GlyphMetrics> {
         }
     }
     let slant_deg = if lo_n > 0.0 && hi_n > 0.0 && (hi_y / hi_n - lo_y / lo_n).abs() > 1.0 {
-        ((hi - lo) / (hi_y / hi_n - lo_y / lo_n)).atan().to_degrees()
+        ((hi - lo) / (hi_y / hi_n - lo_y / lo_n))
+            .atan()
+            .to_degrees()
     } else {
         0.0
     };
@@ -118,7 +134,10 @@ pub fn measure(glyph: &Glyph) -> Option<GlyphMetrics> {
         bottom: b.y0,
         width: b.x1 - b.x0,
         slant_deg,
-        has_open_contour: glyph.contours.iter().any(|c| !c.closed && !c.nodes.is_empty()),
+        has_open_contour: glyph
+            .contours
+            .iter()
+            .any(|c| !c.closed && !c.nodes.is_empty()),
     })
 }
 
@@ -136,12 +155,21 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// Compares glyphs within their shape family against `reference` (a glyph name) or,
 /// when `None`, against the family median. Deterministic and order independent.
-pub fn check_consistency(glyphs: &[(String, Glyph)], upm: f64, reference: Option<&str>) -> Vec<Finding> {
-    let measured: Vec<(&str, &Glyph, GlyphMetrics)> =
-        glyphs.iter().filter_map(|(n, g)| measure(g).map(|m| (n.as_str(), g, m))).collect();
+pub fn check_consistency(
+    glyphs: &[(String, Glyph)],
+    upm: f64,
+    reference: Option<&str>,
+) -> Vec<Finding> {
+    let measured: Vec<(&str, &Glyph, GlyphMetrics)> = glyphs
+        .iter()
+        .filter_map(|(n, g)| measure(g).map(|m| (n.as_str(), g, m)))
+        .collect();
     let mut out = Vec::new();
     for &(family, round, _) in FAMILIES {
-        let members: Vec<_> = measured.iter().filter(|(n, _, _)| family_of(n).map(|f| f.0) == Some(family)).collect();
+        let members: Vec<_> = measured
+            .iter()
+            .filter(|(n, _, _)| family_of(n).map(|f| f.0) == Some(family))
+            .collect();
         if members.len() < 2 && reference.is_none() {
             continue;
         }
@@ -175,7 +203,11 @@ pub fn check_consistency(glyphs: &[(String, Glyph)], upm: f64, reference: Option
                         glyph: name.to_string(),
                         family,
                         metric,
-                        severity: if d > tol { Severity::NumericViolation } else { Severity::VisualSuspicion },
+                        severity: if d > tol {
+                            Severity::NumericViolation
+                        } else {
+                            Severity::VisualSuspicion
+                        },
                         value,
                         reference_glyph: ref_name.clone(),
                         reference_value: rv,
@@ -192,13 +224,17 @@ pub fn check_consistency(glyphs: &[(String, Glyph)], upm: f64, reference: Option
             let shift = shifted.then(|| SafeFix::ShiftY(-(top_off + bot_off) / 2.0));
             push(Metric::Top, m.top, ref_top, tol_h, shift);
             push(Metric::Bottom, m.bottom, ref_bottom, tol_h, shift);
-            let fix_slant = (!m.has_open_contour).then(|| SafeFix::Skew(-(m.slant_deg - ref_slant)));
+            let fix_slant =
+                (!m.has_open_contour).then(|| SafeFix::Skew(-(m.slant_deg - ref_slant)));
             push(Metric::Slant, m.slant_deg, ref_slant, tol_slant, fix_slant);
         }
     }
     // Relative width only inside hand-picked comparable groups.
     for grp in WIDTH_GROUPS {
-        let members: Vec<_> = measured.iter().filter(|(n, _, _)| grp.contains(n)).collect();
+        let members: Vec<_> = measured
+            .iter()
+            .filter(|(n, _, _)| grp.contains(n))
+            .collect();
         if members.len() < 2 {
             continue;
         }
@@ -210,7 +246,11 @@ pub fn check_consistency(glyphs: &[(String, Glyph)], upm: f64, reference: Option
                     glyph: n.to_string(),
                     family: family_of(n).map(|f| f.0).unwrap_or("width-group"),
                     metric: Metric::RelativeWidth,
-                    severity: if (m.width - med).abs() > tol { Severity::NumericViolation } else { Severity::VisualSuspicion },
+                    severity: if (m.width - med).abs() > tol {
+                        Severity::NumericViolation
+                    } else {
+                        Severity::VisualSuspicion
+                    },
                     value: m.width,
                     reference_glyph: "median".into(),
                     reference_value: med,
@@ -231,7 +271,11 @@ mod tests {
     use crate::{rectangle, Glyph, Point};
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Glyph {
-        Glyph { contours: vec![rectangle(Point::new(x0, y0), Point::new(x1, y1))], width: 600.0, ..Default::default() }
+        Glyph {
+            contours: vec![rectangle(Point::new(x0, y0), Point::new(x1, y1))],
+            width: 600.0,
+            ..Default::default()
+        }
     }
 
     fn consistent() -> Vec<(String, Glyph)> {
@@ -262,12 +306,18 @@ mod tests {
         let mut g = consistent();
         g[1].1 = rect(50.0, 0.0, 150.0, 760.0);
         let f = check_consistency(&g, 1000.0, Some("H"));
-        let top = f.iter().find(|f| f.glyph == "I" && f.metric == Metric::Top).expect("finding");
+        let top = f
+            .iter()
+            .find(|f| f.glyph == "I" && f.metric == Metric::Top)
+            .expect("finding");
         assert_eq!(top.severity, Severity::NumericViolation);
         assert_eq!(top.value, 760.0);
         assert_eq!(top.reference_value, 700.0);
         assert_eq!(top.reference_glyph, "H");
-        assert!(top.fix.is_none(), "taller shape is not a pure shift, so no safe fix");
+        assert!(
+            top.fix.is_none(),
+            "taller shape is not a pure shift, so no safe fix"
+        );
     }
 
     #[test]
@@ -275,7 +325,12 @@ mod tests {
         let mut g = consistent();
         g[1].1 = rect(50.0, 40.0, 150.0, 740.0);
         let f = check_consistency(&g, 1000.0, Some("H"));
-        let fix = f.iter().find(|f| f.glyph == "I" && f.metric == Metric::Top).unwrap().fix.expect("safe fix");
+        let fix = f
+            .iter()
+            .find(|f| f.glyph == "I" && f.metric == Metric::Top)
+            .unwrap()
+            .fix
+            .expect("safe fix");
         let mut fixed = g[1].1.clone();
         fix.apply(&mut fixed);
         let b = fixed.bounds().unwrap();
@@ -287,7 +342,10 @@ mod tests {
         let mut g = consistent();
         SafeFix::Skew(8.0).apply(&mut g[1].1);
         let f = check_consistency(&g, 1000.0, Some("H"));
-        let s = f.iter().find(|f| f.glyph == "I" && f.metric == Metric::Slant).expect("slant finding");
+        let s = f
+            .iter()
+            .find(|f| f.glyph == "I" && f.metric == Metric::Slant)
+            .expect("slant finding");
         assert!((s.value - 8.0).abs() < 1.0, "measured {}", s.value);
         let mut fixed = g[1].1.clone();
         s.fix.unwrap().apply(&mut fixed);
@@ -313,6 +371,8 @@ mod tests {
             x
         };
         let f = check_consistency(&g, 1000.0, Some("H"));
-        assert!(f.iter().any(|f| f.glyph == "I" && !f.limitations.is_empty()));
+        assert!(f
+            .iter()
+            .any(|f| f.glyph == "I" && !f.limitations.is_empty()));
     }
 }

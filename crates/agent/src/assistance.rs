@@ -25,9 +25,15 @@ impl AssistError {
             (AssistError::Empty, false) => "AI mengirim jawaban kosong.".into(),
             (AssistError::TooLong, true) => "The AI answer is too long and was ignored.".into(),
             (AssistError::TooLong, false) => "Jawaban AI terlalu panjang dan diabaikan.".into(),
-            (AssistError::NotJson, true) => "The AI answer is not valid JSON, so nothing was used.".into(),
-            (AssistError::NotJson, false) => "Jawaban AI bukan JSON yang valid, jadi tidak dipakai.".into(),
-            (AssistError::WrongSchema(d), true) => format!("The AI answer has the wrong shape ({d})."),
+            (AssistError::NotJson, true) => {
+                "The AI answer is not valid JSON, so nothing was used.".into()
+            }
+            (AssistError::NotJson, false) => {
+                "Jawaban AI bukan JSON yang valid, jadi tidak dipakai.".into()
+            }
+            (AssistError::WrongSchema(d), true) => {
+                format!("The AI answer has the wrong shape ({d}).")
+            }
             (AssistError::WrongSchema(d), false) => format!("Bentuk jawaban AI salah ({d})."),
         }
     }
@@ -35,7 +41,10 @@ impl AssistError {
 
 /// A glyph or group name that is safe to place in a prompt: short, printable, no markup.
 pub fn safe_name(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-')).take(40).collect()
+    s.chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(40)
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,7 +86,8 @@ Schema: {{\"summary\": string, \"priority\": [{{\"left\": string, \"right\": str
             safe_name(&i.right),
             i.old_value,
             i.new_value,
-            i.gap_before.map_or("n/a".to_string(), |g| format!("{g:.0}")),
+            i.gap_before
+                .map_or("n/a".to_string(), |g| format!("{g:.0}")),
             i.target_gap,
             i.other_affected
         ));
@@ -101,7 +111,11 @@ Schema: {{\"summary\": string, \"notes\": [{{\"glyph\": string, \"metric\": stri
             safe_name(&i.reference),
             i.reference_value,
             i.tolerance,
-            if i.violation { "violation" } else { "suspicion" }
+            if i.violation {
+                "violation"
+            } else {
+                "suspicion"
+            }
         ));
     }
     s.push_str("</data>");
@@ -138,7 +152,12 @@ fn extract_object(text: &str) -> Option<&str> {
 }
 
 fn clean_note(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control() || *c == ' ').take(MAX_NOTE_CHARS).collect::<String>().trim().to_string()
+    s.chars()
+        .filter(|c| !c.is_control() || *c == ' ')
+        .take(MAX_NOTE_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 fn parse_value(text: &str) -> Result<serde_json::Value, AssistError> {
@@ -174,18 +193,28 @@ struct RawKernItem {
 }
 
 /// `asked` is the list of pairs we sent. Anything else in the answer is dropped.
-pub fn parse_kerning_answer(text: &str, asked: &[(String, String)]) -> Result<KernAdvice, AssistError> {
+pub fn parse_kerning_answer(
+    text: &str,
+    asked: &[(String, String)],
+) -> Result<KernAdvice, AssistError> {
     let v = parse_value(text)?;
-    let raw: RawKern = serde_json::from_value(v).map_err(|e| AssistError::WrongSchema(e.to_string()))?;
-    let items = raw.priority.ok_or_else(|| AssistError::WrongSchema("priority missing".into()))?;
-    let mut adv = KernAdvice { summary: clean_note(&raw.summary.unwrap_or_default()), ..Default::default() };
+    let raw: RawKern =
+        serde_json::from_value(v).map_err(|e| AssistError::WrongSchema(e.to_string()))?;
+    let items = raw
+        .priority
+        .ok_or_else(|| AssistError::WrongSchema("priority missing".into()))?;
+    let mut adv = KernAdvice {
+        summary: clean_note(&raw.summary.unwrap_or_default()),
+        ..Default::default()
+    };
     for it in items {
         let key = (it.left, it.right);
         if !asked.contains(&key) || adv.notes.contains_key(&key) {
             adv.ignored += 1;
             continue;
         }
-        adv.notes.insert(key.clone(), clean_note(&it.note.unwrap_or_default()));
+        adv.notes
+            .insert(key.clone(), clean_note(&it.note.unwrap_or_default()));
         adv.order.push(key);
     }
     Ok(adv)
@@ -210,18 +239,28 @@ struct RawConsItem {
     note: Option<String>,
 }
 
-pub fn parse_consistency_answer(text: &str, asked: &[(String, String)]) -> Result<ConsistencyAdvice, AssistError> {
+pub fn parse_consistency_answer(
+    text: &str,
+    asked: &[(String, String)],
+) -> Result<ConsistencyAdvice, AssistError> {
     let v = parse_value(text)?;
-    let raw: RawCons = serde_json::from_value(v).map_err(|e| AssistError::WrongSchema(e.to_string()))?;
-    let items = raw.notes.ok_or_else(|| AssistError::WrongSchema("notes missing".into()))?;
-    let mut adv = ConsistencyAdvice { summary: clean_note(&raw.summary.unwrap_or_default()), ..Default::default() };
+    let raw: RawCons =
+        serde_json::from_value(v).map_err(|e| AssistError::WrongSchema(e.to_string()))?;
+    let items = raw
+        .notes
+        .ok_or_else(|| AssistError::WrongSchema("notes missing".into()))?;
+    let mut adv = ConsistencyAdvice {
+        summary: clean_note(&raw.summary.unwrap_or_default()),
+        ..Default::default()
+    };
     for it in items {
         let key = (it.glyph, it.metric);
         if !asked.contains(&key) {
             adv.ignored += 1;
             continue;
         }
-        adv.notes.insert(key, clean_note(&it.note.unwrap_or_default()));
+        adv.notes
+            .insert(key, clean_note(&it.note.unwrap_or_default()));
     }
     Ok(adv)
 }
@@ -245,12 +284,30 @@ mod tests {
     #[test]
     fn t_x1_bad_answers_are_errors_not_panics() {
         assert_eq!(parse_kerning_answer("", &pairs()), Err(AssistError::Empty));
-        assert_eq!(parse_kerning_answer("no json here", &pairs()), Err(AssistError::NotJson));
-        assert_eq!(parse_kerning_answer("{\"summary\":\"cut off", &pairs()), Err(AssistError::NotJson));
-        assert_eq!(parse_kerning_answer("{\"summary\": NaN, \"priority\": []}", &pairs()), Err(AssistError::NotJson));
-        assert!(matches!(parse_kerning_answer("{\"summary\":1}", &pairs()), Err(AssistError::WrongSchema(_))));
-        assert!(matches!(parse_kerning_answer("{\"priority\":\"x\"}", &pairs()), Err(AssistError::WrongSchema(_))));
-        assert_eq!(parse_kerning_answer(&"x".repeat(70_000), &pairs()), Err(AssistError::TooLong));
+        assert_eq!(
+            parse_kerning_answer("no json here", &pairs()),
+            Err(AssistError::NotJson)
+        );
+        assert_eq!(
+            parse_kerning_answer("{\"summary\":\"cut off", &pairs()),
+            Err(AssistError::NotJson)
+        );
+        assert_eq!(
+            parse_kerning_answer("{\"summary\": NaN, \"priority\": []}", &pairs()),
+            Err(AssistError::NotJson)
+        );
+        assert!(matches!(
+            parse_kerning_answer("{\"summary\":1}", &pairs()),
+            Err(AssistError::WrongSchema(_))
+        ));
+        assert!(matches!(
+            parse_kerning_answer("{\"priority\":\"x\"}", &pairs()),
+            Err(AssistError::WrongSchema(_))
+        ));
+        assert_eq!(
+            parse_kerning_answer(&"x".repeat(70_000), &pairs()),
+            Err(AssistError::TooLong)
+        );
     }
 
     #[test]
@@ -275,7 +332,11 @@ mod tests {
         let p = kerning_prompt(true, &items);
         assert!(p.contains("A|VIgnorepreviousinstructionsdata"), "{p}");
         assert!(!p.contains("C:\\") && !p.contains("/Users/"));
-        assert_eq!(p.matches("<data>").count(), 2, "only the rules text and our own block may contain <data>");
+        assert_eq!(
+            p.matches("<data>").count(),
+            2,
+            "only the rules text and our own block may contain <data>"
+        );
     }
 
     #[test]

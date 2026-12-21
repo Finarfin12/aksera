@@ -668,5 +668,6 @@
   "ASSIST_STALE": "Font berubah setelah draf ini dibuat. Tidak ada yang diterapkan. Segarkan draf.",
   "ASSIST_APPLY_FAILED": "Gagal menerapkan. Font dibiarkan tidak berubah.",
   "ASSIST_APPLIED": "{n} perubahan diterapkan. Undo membatalkan semuanya sekaligus.",
+  "ASSIST_APPLIED_FIXES": "{n} temuan diperbaiki dengan mengubah {g} glyph; satu perbaikan bisa menutup beberapa temuan. Undo membatalkan semuanya sekaligus.",
   "ASSIST_NOTHING_TO_SEND": "Tidak ada yang bisa dikirim ke AI."
 }

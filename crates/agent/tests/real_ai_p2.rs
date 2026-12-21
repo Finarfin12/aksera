@@ -24,9 +24,8 @@ fn log(out: &mut String, s: String) {
 #[test]
 #[ignore]
 fn real_ai_p2_four_requests() {
-    let Some(path) = std::env::var_os("AKSERA_REAL_AI_OUT") else {
-        return;
-    };
+    let path = std::env::var_os("AKSERA_REAL_AI_OUT")
+        .expect("AKSERA_REAL_AI_OUT is required when running this ignored test");
     let cli = claude();
     let mut out = String::new();
     // F4: one supported sentence, one unsupported sentence.
@@ -47,8 +46,23 @@ fn real_ai_p2_four_requests() {
                     &mut out,
                     format!("  parsed: {:?}", parse_style_answer(&text)),
                 );
+                std::fs::write(&path, &out).unwrap();
+                let answer = parse_style_answer(&text).expect("F4 must return valid JSON/schema");
+                assert!(!answer.explanation.trim().is_empty());
+                if sentence.contains("handwriting") {
+                    assert_eq!(answer.effect, "unsupported");
+                } else {
+                    assert_eq!(answer.effect, "bolden");
+                    assert!(
+                        answer.amount.is_finite() && answer.amount > 0.0 && answer.amount <= 100.0
+                    );
+                }
             }
-            Err(e) => log(&mut out, format!("  ERROR: {e}")),
+            Err(e) => {
+                log(&mut out, format!("  ERROR: {e}"));
+                std::fs::write(&path, &out).unwrap();
+                panic!("F4 request failed: {e}");
+            }
         }
     }
     // F5: English and Indonesian, facts only.
@@ -71,6 +85,19 @@ fn real_ai_p2_four_requests() {
                     format!("  raw ({ms} ms): {}", text.replace('\n', " ")),
                 );
                 let parsed = parse_release_answer(&text);
+                std::fs::write(&path, &out).unwrap();
+                let answer = parsed.as_ref().expect("F5 must return valid JSON/schema");
+                assert!(answer.name.as_ref().is_some_and(|s| !s.trim().is_empty()));
+                assert!(answer.short.as_ref().is_some_and(|s| !s.trim().is_empty()));
+                assert!(answer.long.as_ref().is_some_and(|s| !s.trim().is_empty()));
+                let specimen = answer.specimen.as_ref().expect("F5 specimen missing");
+                assert!(!specimen.trim().is_empty());
+                assert!(
+                    specimen
+                        .chars()
+                        .all(|c| chars.contains(c) || c.is_whitespace()),
+                    "F5 specimen uses unavailable characters"
+                );
                 if let Ok(a) = &parsed {
                     if let Some(s) = &a.specimen {
                         let bad: Vec<char> = s
@@ -82,7 +109,11 @@ fn real_ai_p2_four_requests() {
                 }
                 log(&mut out, format!("  parsed: {parsed:?}"));
             }
-            Err(e) => log(&mut out, format!("  ERROR: {e}")),
+            Err(e) => {
+                log(&mut out, format!("  ERROR: {e}"));
+                std::fs::write(&path, &out).unwrap();
+                panic!("F5 request failed: {e}");
+            }
         }
     }
     std::fs::write(path, out).unwrap();

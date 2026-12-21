@@ -125,3 +125,5 @@ Application data migrates from the previous application folder to Aksera by rena
 Zoom: Z zooms in, Shift+Z zooms out, Alt reverses the tool, and dragging a zoom-in rectangle fits that area. Ctrl+= and Ctrl+- change canvas zoom; Ctrl+0 fits and Ctrl+Alt+0 restores actual size. Ctrl+1 opens Draw and Ctrl+3 opens Font info. Ctrl+2 is reserved for the future Spacing workspace. Measure, live mirror, overshoot overlays, AI and export remain outside this version.
 
 Dialog, panel and tab close controls use a shared drawn cross with localized accessible names and a minimum 28-point target. Close contour keeps its distinct contour icon; Cancel and component removal retain their existing meanings.
+
+The opt-in Phase 2 AI acceptance test requires `AKSERA_REAL_AI_OUT` and fails on provider errors, invalid responses, or unavailable specimen characters. Full validation status is tracked in PR #14.

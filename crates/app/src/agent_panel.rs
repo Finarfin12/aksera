@@ -142,6 +142,30 @@ impl EditorApp {
         self.agent.open = !self.agent.open;
     }
 
+    /// Sample chat for window screenshots with a throwaway profile. No AI is called.
+    #[cfg(any(debug_assertions, feature = "qa"))]
+    pub(crate) fn agent_seed_demo(&mut self, input: &str) {
+        let english = text::english();
+        self.stage.welcome = false;
+        self.stage.recovery = false;
+        self.agent.open = true;
+        self.agent.mode = AgentMode::Agent;
+        self.agent_new_chat();
+        let mut reply = Message::new(false, if english { "Sample reply: sidebearings of A set to 50 units." } else { "Contoh balasan: jarak sisi A diatur ke 50 unit." });
+        reply.work = vec!["get_spacing".into(), "set_spacing".into()];
+        reply.flagged = vec![if english { "Sample item that needs attention" } else { "Contoh hal yang perlu perhatian" }.into()];
+        reply.score = Some((86, 92));
+        reply.duration_ms = 4200;
+        reply.tokens = 512;
+        reply.changed = vec!["A".into()];
+        reply.state = ChangeState::Applied;
+        let ask = Message::new(true, if english { "Tidy the spacing of @A" } else { "Rapikan spasi @A" });
+        if let Some(chat) = self.agent.chats.get_mut(&self.path).and_then(|c| c.list.get_mut(c.current)) {
+            chat.extend([ask, reply]);
+        }
+        self.agent.input = input.into();
+    }
+
     #[cfg(test)]
     pub(crate) fn agent_running(&self) -> bool {
         self.agent.running.is_some()
@@ -330,13 +354,11 @@ impl EditorApp {
                 }
             }
         }
-        if lost {
-            if let Some(run) = self.agent.running.take() {
-                if let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
+        if lost
+            && let Some(run) = self.agent.running.take()
+                && let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
                     chat.push(Message::new(false, text::get("AGENT_FAILED")));
                 }
-            }
-        }
         let Some(out) = outcome else {
             return;
         };
@@ -420,11 +442,10 @@ impl EditorApp {
     }
 
     pub(crate) fn agent_discard(&mut self) {
-        if let Some(p) = self.agent.pending.take() {
-            if let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
+        if let Some(p) = self.agent.pending.take()
+            && let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
                 m.state = ChangeState::Discarded;
             }
-        }
     }
 
     /// Take the whole turn back, but only while it is still the last change.
@@ -458,11 +479,10 @@ impl EditorApp {
         let Some(first) = names.iter().find(|n| all.contains(n)) else {
             return;
         };
-        if let Some(ch) = self.document.char_of(first) {
-            if let Some(category) = (0..5).find(|&i| font_editor_core::western_latin(i).contains(&ch)) {
+        if let Some(ch) = self.document.char_of(first)
+            && let Some(category) = (0..5).find(|&i| font_editor_core::western_latin(i).contains(&ch)) {
                 self.category = category;
             }
-        }
         self.open_glyph(first.clone());
     }
 
@@ -657,11 +677,10 @@ impl EditorApp {
         if focused {
             // The panel shortcut also works while typing here.
             let toggle = commands::command("toggle_agent");
-            if let Some((modifiers, key)) = preferences::parse_shortcut(&self.shortcut(toggle)) {
-                if ui.input_mut(|i| i.consume_key(modifiers, key)) {
+            if let Some((modifiers, key)) = preferences::parse_shortcut(&self.shortcut(toggle))
+                && ui.input_mut(|i| i.consume_key(modifiers, key)) {
                     self.agent.open = false;
                 }
-            }
             ui.input_mut(|i| {
                 // egui ignores an extra Shift when matching, and Shift+Enter is a new line.
                 if i.modifiers.shift {
@@ -758,8 +777,8 @@ impl EditorApp {
                     }
                 }
             });
-            if self.ai.config.mode == AiEngineMode::Byok {
-                if let Some(p) = self.ai.config.active_provider() {
+            if self.ai.config.mode == AiEngineMode::Byok
+                && let Some(p) = self.ai.config.active_provider() {
                     egui::ComboBox::from_id_salt("agent-model").selected_text(&p.selected_model).show_ui(ui, |ui| {
                         for m in self.ai.models_cache.models_for(&p.id) {
                             if ui.selectable_label(m.id == p.selected_model, &m.display_name).clicked() {
@@ -768,7 +787,6 @@ impl EditorApp {
                         }
                     });
                 }
-            }
         });
         if let Some(model) = model {
             if let Some(p) = self.ai.config.active_provider_mut() {

@@ -539,7 +539,7 @@ pub fn run_turn(
         check_after,
         duration_ms: started.elapsed().as_millis() as u64,
         tokens,
-        change: dirty.then(|| StagedChange { before: source, after: font }),
+        change: dirty.then_some(StagedChange { before: source, after: font }),
     }
 }
 

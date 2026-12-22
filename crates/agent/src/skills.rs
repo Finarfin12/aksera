@@ -1,0 +1,187 @@
+//! Built-in Agent skills and the `@` / `/` composer helpers. Data only: a skill is a
+//! prompt template, never a program, path or shell command.
+
+use crate::chat_agent::AgentMode;
+
+pub struct AgentSkill {
+    pub id: &'static str,
+    pub slash: &'static str,
+    pub title_en: &'static str,
+    pub title_id: &'static str,
+    pub summary_en: &'static str,
+    pub summary_id: &'static str,
+    pub allowed_modes: &'static [AgentMode],
+    pub prompt_template: &'static str,
+}
+
+const BOTH: &[AgentMode] = &[AgentMode::Ask, AgentMode::Agent];
+const AGENT_ONLY: &[AgentMode] = &[AgentMode::Agent];
+
+pub static SKILLS: [AgentSkill; 6] = [
+    AgentSkill {
+        id: "quality_check",
+        slash: "/cek-kualitas",
+        title_en: "Quality check",
+        title_id: "Cek kualitas",
+        summary_en: "Run rules C1 to C9 and fix what is safe",
+        summary_id: "Jalankan aturan C1 sampai C9 lalu perbaiki yang aman",
+        allowed_modes: BOTH,
+        prompt_template: "Run run_checks for the requested glyphs, or the whole font. In Agent mode call fix_findings only for findings marked fixable, then run run_checks again. List what still needs a human.",
+    },
+    AgentSkill {
+        id: "spacing",
+        slash: "/rapikan-spasi",
+        title_en: "Tidy spacing",
+        title_id: "Rapikan spasi",
+        summary_en: "Balance sidebearings across glyphs",
+        summary_id: "Seimbangkan jarak sisi antar glif",
+        allowed_modes: BOTH,
+        prompt_template: "Read spacing with get_spacing. In Agent mode use auto_space or set_spacing on the requested glyphs and explain the change briefly.",
+    },
+    AgentSkill {
+        id: "kerning",
+        slash: "/kerning-pasangan",
+        title_en: "Pair kerning",
+        title_id: "Kerning pasangan",
+        summary_en: "Review and adjust common pairs",
+        summary_id: "Tinjau dan atur pasangan yang umum",
+        allowed_modes: BOTH,
+        prompt_template: "Read get_kerning and list_groups. In Agent mode adjust only the pairs that matter with kern_to_distance or set_kerning.",
+    },
+    AgentSkill {
+        id: "restyle",
+        slash: "/ubah-gaya",
+        title_en: "Change style",
+        title_id: "Ubah gaya",
+        summary_en: "Apply a style effect to chosen glyphs",
+        summary_id: "Terapkan efek gaya pada glif pilihan",
+        allowed_modes: AGENT_ONLY,
+        prompt_template: "Use transform_glyphs on the requested glyphs. If the request does not say how strong, pick a small value and say which one you used.",
+    },
+    AgentSkill {
+        id: "new_glyph",
+        slash: "/buat-glif",
+        title_en: "New glyph",
+        title_id: "Buat glif",
+        summary_en: "Prepare an empty glyph with its width and code",
+        summary_id: "Siapkan glif kosong beserta lebar dan kodenya",
+        allowed_modes: AGENT_ONLY,
+        prompt_template: "Use create_glyph to prepare the empty glyph with a sensible width. Drawing contours is not available yet, so say that the shape still has to be drawn.",
+    },
+    AgentSkill {
+        id: "release",
+        slash: "/paket-rilis",
+        title_en: "Release pack",
+        title_id: "Paket rilis",
+        summary_en: "Check the font is ready to export",
+        summary_id: "Periksa kesiapan font sebelum ekspor",
+        allowed_modes: BOTH,
+        prompt_template: "Run font_info, list_glyphs and run_checks. Report what blocks an export and what is only advisable. Exporting itself is done by the user from the Export window.",
+    },
+];
+
+/// The skill a message starts with, and the rest of the message.
+pub fn split_skill(text: &str) -> (Option<&'static AgentSkill>, &str) {
+    let trimmed = text.trim();
+    let (head, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
+    match SKILLS.iter().find(|s| s.slash == head) {
+        Some(skill) => (Some(skill), rest.trim()),
+        None => (None, trimmed),
+    }
+}
+
+/// The `@query` or `/query` being typed at the end of the composer.
+pub fn active_token(text: &str) -> Option<(char, &str)> {
+    let start = text.rfind(char::is_whitespace).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+    let token = &text[start..];
+    let mark = token.chars().next()?;
+    match mark {
+        '@' => Some((mark, &token[1..])),
+        '/' if text[..start].trim().is_empty() => Some((mark, &token[1..])),
+        _ => None,
+    }
+}
+
+/// Replaces the token being typed with the chosen completion.
+pub fn complete_token(text: &str, choice: &str) -> String {
+    match active_token(text) {
+        Some((_, query)) => format!("{}{choice} ", &text[..text.len() - query.len() - 1]),
+        None => format!("{text}{choice} "),
+    }
+}
+
+/// `@` suggestions: categories, kerning groups, then glyph names.
+pub fn mention_candidates(query: &str, glyphs: &[String], groups: &[String], limit: usize) -> Vec<String> {
+    let needle = query.to_lowercase();
+    let fixed = ["uppercase", "lowercase", "digits"].iter().map(|s| s.to_string());
+    let mut all: Vec<String> = glyphs.to_vec();
+    // An exact, case-sensitive hit comes first, so `@a` offers "a" before "A".
+    all.sort_by_key(|n| (n != query, !n.starts_with(query), n.len()));
+    all.into_iter()
+        .filter(|n| n.to_lowercase().starts_with(&needle))
+        .take(limit.saturating_sub(2))
+        .chain(fixed.filter(|s| s.starts_with(&needle)))
+        .chain(groups.iter().filter(|g| g.to_lowercase().contains(&needle)).cloned())
+        .take(limit)
+        .map(|n| format!("@{n}"))
+        .collect()
+}
+
+pub fn skill_candidates(query: &str, mode: AgentMode) -> Vec<&'static AgentSkill> {
+    let needle = query.to_lowercase();
+    SKILLS
+        .iter()
+        .filter(|s| s.allowed_modes.contains(&mode))
+        .filter(|s| {
+            s.slash[1..].starts_with(&needle)
+                || s.title_en.to_lowercase().contains(&needle)
+                || s.title_id.to_lowercase().contains(&needle)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ta05_skills_have_both_languages_unique_ids_and_no_paths() {
+        let mut ids = std::collections::BTreeSet::new();
+        let mut slashes = std::collections::BTreeSet::new();
+        for s in &SKILLS {
+            assert!(ids.insert(s.id) && slashes.insert(s.slash), "duplicate {}", s.id);
+            for t in [s.title_en, s.title_id, s.summary_en, s.summary_id, s.prompt_template] {
+                assert!(!t.trim().is_empty());
+                for bad in ["\\", "../", "powershell", "cmd.exe", "bash ", "rm -", "http://", "https://"] {
+                    assert!(!t.to_lowercase().contains(bad), "{bad} in {}", s.id);
+                }
+            }
+            for label in [s.title_en, s.title_id, s.summary_en, s.summary_id] {
+                assert!(!label.contains(['(', ')']), "parentheses in {label}");
+                let low = label.to_lowercase();
+                assert!(!low.contains("opsional") && !low.contains("default") && !low.contains("ufo"));
+            }
+        }
+    }
+
+    #[test]
+    fn ta09_at_and_slash_completion() {
+        let glyphs: Vec<String> = ["A", "a", "Aacute", "g", "n"].iter().map(|s| s.to_string()).collect();
+        let groups = vec!["public.kern1.O".to_string()];
+        assert_eq!(active_token("fix @A"), Some(('@', "A")));
+        assert_eq!(active_token("/rap"), Some(('/', "rap")));
+        assert_eq!(active_token("a/rap"), None);
+        assert_eq!(active_token("see /rap"), None);
+        assert_eq!(mention_candidates("A", &glyphs, &groups, 8)[0], "@A");
+        assert!(mention_candidates("upp", &glyphs, &groups, 8).contains(&"@uppercase".to_string()));
+        assert!(mention_candidates("dig", &glyphs, &groups, 8).contains(&"@digits".to_string()));
+        assert!(mention_candidates("kern1", &glyphs, &groups, 8).contains(&"@public.kern1.O".to_string()));
+        assert_eq!(skill_candidates("rap", AgentMode::Agent)[0].slash, "/rapikan-spasi");
+        assert_eq!(skill_candidates("", AgentMode::Agent).len(), 6);
+        assert_eq!(skill_candidates("", AgentMode::Ask).len(), 4);
+        assert_eq!(complete_token("fix @A", "@Aacute"), "fix @Aacute ");
+        assert_eq!(complete_token("/rap", "/rapikan-spasi"), "/rapikan-spasi ");
+        assert_eq!(split_skill("/cek-kualitas @A").0.map(|s| s.id), Some("quality_check"));
+        assert_eq!(split_skill("/cek-kualitas @A").1, "@A");
+    }
+}

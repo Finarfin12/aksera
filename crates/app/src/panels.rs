@@ -173,6 +173,7 @@ impl EditorApp {
                     let bg=if selected {if self.dark {Color32::from_rgb(42,61,77)}else{Color32::from_rgb(222,235,248)}} else {ui.visuals().extreme_bg_color};
                     ui.painter().rect_filled(rect,4.0,bg);
                     ui.painter().rect_stroke(rect,4.0,Stroke::new(if selected {2.0}else{0.7},if selected {Color32::from_rgb(40,103,160)}else{ui.visuals().widgets.noninteractive.bg_stroke.color}),egui::StrokeKind::Inside);
+                    if name.as_ref().is_some_and(|n|self.agent.highlight.contains(n)) {ui.painter().rect_stroke(rect.shrink(2.0),4.0,Stroke::new(2.0,Color32::from_rgb(226,140,30)),egui::StrokeKind::Inside);}
                     if let Some(g)=model.filter(|g|g.node_count()>0) {render::thumbnail(ui.painter(),&g,rect.shrink(5.0),ui.visuals().text_color());}
                     else if self.system_guide.available() {ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,ch.to_string(),egui::FontId::new(tile*0.95,egui::FontFamily::Name("guide-system".into())),if self.dark{Color32::from_rgb(78,80,85)}else{Color32::from_rgb(197,199,203)});}
                     else {ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,ch.to_string(),egui::FontId::proportional(tile*0.72),ui.visuals().weak_text_color());}

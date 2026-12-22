@@ -5,6 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use crate::render::to_base64;
+use crate::review::{needs_review, review_brief, review_sheet};
+
 use font_editor_core::{Glyph, KerningModel};
 use serde_json::{json, Value};
 
@@ -14,6 +17,7 @@ use crate::{
 };
 
 const AGENT_STEPS: usize = 24;
+pub const REVIEW_STEPS: usize = 6;
 const ASK_STEPS: usize = 8;
 /// A call that repeats this many times in a row, with the same result, is a loop.
 const REPEAT_LIMIT: usize = 3;
@@ -30,10 +34,10 @@ pub enum AgentMode {
 /// An in-memory copy of everything the tools can read or change.
 #[derive(Clone)]
 pub struct StagingFont {
-    meta: FontMeta,
+    pub(crate) meta: FontMeta,
     entries: Vec<GlyphEntry>,
-    glyphs: BTreeMap<String, Glyph>,
-    kerning: KerningModel,
+    pub(crate) glyphs: BTreeMap<String, Glyph>,
+    pub(crate) kerning: KerningModel,
     ignores: BTreeMap<String, Vec<String>>,
 }
 
@@ -182,7 +186,7 @@ pub fn check_score(font: &mut StagingFont) -> u32 {
     ((total as u64 * 100).saturating_sub(lost) / total as u64) as u32
 }
 
-fn changed_glyphs(before: &StagingFont, after: &StagingFont) -> Vec<String> {
+pub(crate) fn changed_glyphs(before: &StagingFont, after: &StagingFont) -> Vec<String> {
     let mut out: BTreeSet<String> =
         after.glyphs.iter().filter(|(n, g)| before.glyphs.get(*n) != Some(*g)).map(|(n, _)| n.clone()).collect();
     let (a, b) = (&before.kerning, &after.kerning);
@@ -304,6 +308,27 @@ pub enum Progress {
     Tool(ToolStep),
     /// A model call is about to start, counted from 1.
     Step { now: usize, limit: usize },
+    /// The finished work is about to be checked with a picture.
+    Reviewing,
+}
+
+/// What became of the picture check of a turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReviewState {
+    /// The user turned it off.
+    #[default]
+    Off,
+    NotNeeded,
+    /// The chosen model does not read pictures.
+    NoImages,
+    /// The session token limit left no room to start it.
+    TokenLimit,
+    /// Checked; the result, with any fix, is offered.
+    Kept,
+    /// The fix scored lower, so the work before the check is offered.
+    RolledBack,
+    /// The check did not finish, so the work before it is offered.
+    Failed,
 }
 
 pub struct TurnOutcome {
@@ -317,6 +342,7 @@ pub struct TurnOutcome {
     pub check_after: u32,
     pub duration_ms: u64,
     pub tokens: u64,
+    pub review: ReviewState,
     /// Present when a turn that finished, or reached the step limit, changed something.
     /// A stopped or failed turn never carries a change.
     pub change: Option<StagedChange>,
@@ -332,6 +358,10 @@ pub struct TurnRequest {
     pub ui_blocked: bool,
     pub tokens_used: u64,
     pub token_limit: u64,
+    /// The chosen model can be given pictures.
+    pub reads_images: bool,
+    /// Check changed shapes, widths and kerning with a picture afterwards.
+    pub review: bool,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -393,6 +423,10 @@ Drawing: font units, y grows upward, baseline 0. incoming and outgoing are absol
 
 /// The fixed instructions of a turn.
 pub fn system_prompt(mode: AgentMode, english: bool) -> String {
+    system_with(mode, english, step_limit(mode))
+}
+
+fn system_with(mode: AgentMode, english: bool, limit: usize) -> String {
     let tools: String = A1_TOOLS
         .iter()
         .filter(|t| t.name != "run_command" && t.name != "list_commands")
@@ -400,7 +434,6 @@ pub fn system_prompt(mode: AgentMode, english: bool) -> String {
         .map(|t| format!("- {}: {}\n", t.name, t.description))
         .collect();
     let language = if english { "English" } else { "Indonesian" };
-    let limit = step_limit(mode);
     let mode_rule = match mode {
         AgentMode::Ask => "Read only mode: you must not change the font.",
         AgentMode::Agent => "Agent mode: you may change the font with the write tools.",
@@ -437,7 +470,7 @@ fn clip(text: &str, max: usize) -> &str {
 }
 
 /// The request plus as many recent tool results as fit in the context budget.
-fn user_prompt(req: &TurnRequest, font: &StagingFont, log: &[String], system_len: usize) -> String {
+fn user_prompt(req: &TurnRequest, font: &StagingFont, brief: &str, log: &[String], system_len: usize) -> String {
     let (skill, rest) = split_skill(&req.prompt);
     let mut head = format!("Font: {} {}, {} glyphs.\n", font.meta.family_name, font.meta.style_name, font.glyphs.len());
     for (asked, answered) in req.history.iter().rev().take(4).rev() {
@@ -447,6 +480,7 @@ fn user_prompt(req: &TurnRequest, font: &StagingFont, log: &[String], system_len
         head += &format!("Skill {}: {}\n", skill.slash_en, skill.prompt_template);
     }
     head += &format!("Request: {}\n", clip(rest, 4000));
+    head += brief;
     let budget = CONTEXT_LIMIT.saturating_sub(system_len + head.len() + 64);
     let mut kept = Vec::new();
     let mut used = 0;
@@ -477,6 +511,17 @@ fn closing_note(mode: AgentMode, left: usize) -> &'static str {
 }
 
 /// What one run of the loop produced besides the changed font.
+/// One pass of the tool loop: the work itself, or the single picture check after it.
+struct Pass<'a> {
+    limit: usize,
+    /// Added after the request; empty for the work itself.
+    brief: &'a str,
+    /// Sent with every call of the pass, as each call starts fresh.
+    images: &'a [AskImage],
+    /// Session tokens spent before this pass.
+    tokens_used: u64,
+}
+
 struct Run {
     status: TurnStatus,
     reply: String,
@@ -492,12 +537,13 @@ type AskFn<'a> = dyn FnMut(&AskRequest) -> Result<(String, u64), String> + 'a;
 fn run_steps(
     font: &mut StagingFont,
     req: &TurnRequest,
-    limit: usize,
+    pass: &Pass<'_>,
     cancel: &AtomicBool,
     ask: &mut AskFn<'_>,
     progress: &mut dyn FnMut(Progress),
 ) -> Run {
-    let system = system_prompt(req.mode, req.english);
+    let limit = pass.limit;
+    let system = system_with(req.mode, req.english, limit);
     let mut log: Vec<String> = Vec::new();
     let mut run = Run { status: TurnStatus::StepLimit, reply: String::new(), flagged: Vec::new(), work: Vec::new(), tokens: 0 };
     let mut bad_answers = 0;
@@ -510,7 +556,7 @@ fn run_steps(
         if cancelled() {
             break;
         }
-        let used = req.tokens_used.saturating_add(run.tokens);
+        let used = pass.tokens_used.saturating_add(run.tokens);
         if req.token_limit > 0 && used >= req.token_limit {
             run.status = TurnStatus::Failed(if req.english {
                 format!("Session token limit ({}) reached.", req.token_limit)
@@ -521,8 +567,8 @@ fn run_steps(
         }
         progress(Progress::Step { now: index + 1, limit });
         let note = closing_note(req.mode, limit - index);
-        let user = user_prompt(req, font, &log, system.len() + note.len()) + note;
-        let answer = ask(&AskRequest { system: &system, user: &user, images: &[] });
+        let user = user_prompt(req, font, pass.brief, &log, system.len() + note.len()) + note;
+        let answer = ask(&AskRequest { system: &system, user: &user, images: pass.images });
         if cancelled() {
             break;
         }
@@ -576,7 +622,7 @@ fn run_steps(
                     },
                     pro: req.pro,
                     ui_blocked: req.ui_blocked,
-                    tokens_used: req.tokens_used.saturating_add(run.tokens),
+                    tokens_used: pass.tokens_used.saturating_add(run.tokens),
                     token_limit: 0,
                 };
                 execute_tool(font, &policy, &name, args.clone()).map_err(|e| e.message)
@@ -621,8 +667,52 @@ pub fn run_turn(
     let started = Instant::now();
     let mut font = source.clone();
     let check_before = check_score(&mut font);
-    let Run { status, reply, flagged, work, tokens } =
-        run_steps(&mut font, req, step_limit(req.mode), cancel, &mut ask, &mut progress);
+    let pass = Pass { limit: step_limit(req.mode), brief: "", images: &[], tokens_used: req.tokens_used };
+    let Run { mut status, reply, mut flagged, mut work, mut tokens } =
+        run_steps(&mut font, req, &pass, cancel, &mut ask, &mut progress);
+    let review = if !req.review {
+        ReviewState::Off
+    } else if req.mode != AgentMode::Agent || status != TurnStatus::Done || !needs_review(&source, &font) {
+        ReviewState::NotNeeded
+    } else if !req.reads_images {
+        ReviewState::NoImages
+    } else if req.token_limit > 0 && req.tokens_used.saturating_add(tokens) >= req.token_limit {
+        ReviewState::TokenLimit
+    } else {
+        progress(Progress::Reviewing);
+        // The safe point: the finished work as it was before the check.
+        let mut safe = font.clone();
+        match review_sheet(&source, &font) {
+            Ok(Some(sheet)) => {
+                let score = check_score(&mut safe);
+                let brief = review_brief(&sheet, score, clip(&reply, 800));
+                let images = [AskImage { label: "review sheet".into(), png_base64: to_base64(&sheet.png) }];
+                let pass = Pass {
+                    limit: REVIEW_STEPS,
+                    brief: &brief,
+                    images: &images,
+                    tokens_used: req.tokens_used.saturating_add(tokens),
+                };
+                let check = run_steps(&mut font, req, &pass, cancel, &mut ask, &mut progress);
+                tokens = tokens.saturating_add(check.tokens);
+                if check.status == TurnStatus::Cancelled {
+                    status = TurnStatus::Cancelled;
+                    ReviewState::NotNeeded
+                } else if check.status != TurnStatus::Done {
+                    font = safe;
+                    ReviewState::Failed
+                } else if check_score(&mut font) < score {
+                    font = safe;
+                    ReviewState::RolledBack
+                } else {
+                    flagged.extend(check.flagged);
+                    work.extend(check.work);
+                    ReviewState::Kept
+                }
+            }
+            _ => ReviewState::Failed,
+        }
+    };
 
     // A stopped or failed turn never changes the font. Work cut off at the step limit
     // is offered too, and the app asks before it applies that.
@@ -640,6 +730,7 @@ pub fn run_turn(
         check_after,
         duration_ms: started.elapsed().as_millis() as u64,
         tokens,
+        review,
         change: dirty.then_some(StagedChange { before: source, after: font }),
     }
 }
@@ -723,6 +814,8 @@ pub(crate) mod tests {
             ui_blocked: false,
             tokens_used: 0,
             token_limit: 0,
+            reads_images: false,
+            review: false,
         }
     }
 
@@ -959,10 +1052,150 @@ pub(crate) mod tests {
     #[test]
     fn context_stays_within_the_limit_and_images_are_dropped() {
         let log: Vec<String> = (0..40).map(|i| format!("r{i}: {}\n", "x".repeat(4000))).collect();
-        let prompt = user_prompt(&request(AgentMode::Ask), &fixture(), &log, 4000);
+        let prompt = user_prompt(&request(AgentMode::Ask), &fixture(), "", &log, 4000);
         assert!(prompt.len() + 4000 <= CONTEXT_LIMIT && prompt.contains("r39:") && !prompt.contains("r0:"));
         let mut value = json!({ "png_base64": "abc", "a": [{ "png_base64": "d", "width": 1 }] });
         strip_images(&mut value);
         assert_eq!(value, json!({ "a": [{ "width": 1 }] }));
+    }
+
+    fn reviewing() -> TurnRequest {
+        TurnRequest { reads_images: true, review: true, ..request(AgentMode::Agent) }
+    }
+
+    struct Reviewed {
+        outcome: TurnOutcome,
+        /// Pictures sent with each model call.
+        pictures: Vec<usize>,
+        announced: usize,
+        checks: Vec<String>,
+    }
+
+    /// `work` answers the calls without pictures, `check` the calls with one.
+    fn reviewed(req: TurnRequest, work: &[String], check: &[Result<String, String>], stop_in_check: bool) -> Reviewed {
+        let cancel = AtomicBool::new(false);
+        let (mut pictures, mut checks) = (Vec::new(), Vec::new());
+        let (mut w, mut c, mut announced) = (0, 0, 0);
+        let outcome = run_turn(
+            fixture(),
+            &req,
+            &cancel,
+            |ask| {
+                pictures.push(ask.images.len());
+                if ask.images.is_empty() {
+                    w += 1;
+                    Ok((work[(w - 1).min(work.len() - 1)].clone(), 10))
+                } else {
+                    checks.push(format!("{}\n{}", ask.system, ask.user));
+                    if stop_in_check {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
+                    c += 1;
+                    check[(c - 1).min(check.len() - 1)].clone().map(|a| (a, 10))
+                }
+            },
+            |p| announced += usize::from(matches!(p, Progress::Reviewing)),
+        );
+        Reviewed { outcome, pictures, announced, checks }
+    }
+
+    fn unchecked() -> StagingFont {
+        let run = reviewed(request(AgentMode::Agent), &two_writes(), &[], false);
+        run.outcome.change.unwrap().after
+    }
+
+    fn after(run: &Reviewed) -> &StagingFont {
+        &run.outcome.change.as_ref().expect("a change is offered").after
+    }
+
+    fn respace(left: i32) -> Result<String, String> {
+        Ok(call("set_spacing", json!({ "items": [{ "glyph": "A", "left": left, "right": 40 }] })))
+    }
+
+    #[test]
+    fn tb09_changed_shapes_are_checked_exactly_once() {
+        let run = reviewed(reviewing(), &two_writes(), &[Ok(done("Looks right."))], false);
+        assert_eq!(run.pictures, [0, 0, 0, 1]);
+        assert_eq!(run.announced, 1);
+        assert_eq!(run.outcome.review, ReviewState::Kept);
+        assert_eq!(run.outcome.reply, "Done.", "the reply stays the one about the work");
+        assert_eq!(run.outcome.tokens, 40);
+        assert!(run.checks[0].contains("review sheet") || run.checks[0].contains("attached picture"));
+        assert!(run.checks[0].contains("at most 6 steps"));
+        assert!(after(&run).same_font(&unchecked()));
+
+        let ask = TurnRequest { mode: AgentMode::Ask, ..reviewing() };
+        let run = reviewed(ask, &[done("Fine.")], &[], false);
+        assert_eq!((run.outcome.review, run.pictures), (ReviewState::NotNeeded, vec![0]));
+
+        let run = reviewed(reviewing(), &[done("Nothing to do.")], &[], false);
+        assert_eq!((run.outcome.review, run.announced), (ReviewState::NotNeeded, 0));
+
+        let off = TurnRequest { review: false, ..reviewing() };
+        let run = reviewed(off, &two_writes(), &[], false);
+        assert_eq!((run.outcome.review, run.pictures), (ReviewState::Off, vec![0, 0, 0]));
+    }
+
+    #[test]
+    fn tb10_a_model_without_pictures_never_receives_one() {
+        let req = TurnRequest { reads_images: false, ..reviewing() };
+        let run = reviewed(req, &two_writes(), &[], false);
+        assert_eq!(run.pictures, [0, 0, 0]);
+        assert_eq!(run.outcome.review, ReviewState::NoImages);
+        assert!(after(&run).same_font(&unchecked()));
+    }
+
+    #[test]
+    fn tb11_a_check_that_does_not_finish_returns_the_safe_point() {
+        // An error after a fix was already staged.
+        let run = reviewed(reviewing(), &two_writes(), &[respace(60), Err("offline".into())], false);
+        assert_eq!(run.outcome.review, ReviewState::Failed);
+        assert_eq!(run.outcome.status, TurnStatus::Done);
+        assert!(after(&run).same_font(&unchecked()));
+        assert_eq!(run.outcome.work.len(), 2, "undone work is not listed");
+
+        // Every step of the check used on fixes.
+        let endless: Vec<_> = (0..REVIEW_STEPS as i32).map(|i| respace(50 + i)).collect();
+        let run = reviewed(reviewing(), &two_writes(), &endless, false);
+        assert_eq!(run.pictures.iter().sum::<usize>(), REVIEW_STEPS);
+        assert_eq!(run.outcome.review, ReviewState::Failed);
+        assert!(after(&run).same_font(&unchecked()));
+    }
+
+    #[test]
+    fn tb12_a_lower_score_is_rolled_back_and_an_equal_one_kept() {
+        // The fix leaves a doubled point behind, which the local check counts as a warning.
+        let doubled: Vec<_> = [(10, 0), (300, 0), (300, 0), (300, 700), (10, 700)]
+            .map(|(x, y)| json!({ "x": x, "y": y }))
+            .into();
+        let drawing = json!({ "name": "A", "contours": [{ "nodes": doubled }] });
+        let worse = [Ok(call("set_glyph_contours", drawing)), Ok(done("Changed."))];
+        let run = reviewed(reviewing(), &two_writes(), &worse, false);
+        assert_eq!(run.outcome.review, ReviewState::RolledBack);
+        assert!(after(&run).same_font(&unchecked()));
+        assert_eq!(run.outcome.work.len(), 2);
+
+        let run = reviewed(reviewing(), &two_writes(), &[respace(60), Ok(done("Widened."))], false);
+        assert_eq!(run.outcome.review, ReviewState::Kept);
+        assert!(!after(&run).same_font(&unchecked()));
+        assert_eq!(run.outcome.work.len(), 3);
+    }
+
+    #[test]
+    fn tb14_stop_during_the_check_changes_nothing() {
+        let run = reviewed(reviewing(), &two_writes(), &[respace(60)], true);
+        assert_eq!(run.outcome.status, TurnStatus::Cancelled);
+        assert!(run.outcome.change.is_none() && run.outcome.changed_glyphs.is_empty());
+    }
+
+    #[test]
+    fn tb15_no_check_once_the_token_limit_is_reached() {
+        let req = TurnRequest { token_limit: 30, ..reviewing() };
+        let run = reviewed(req, &two_writes(), &[], false);
+        assert_eq!(run.pictures, [0, 0, 0]);
+        assert_eq!(run.announced, 0);
+        assert_eq!(run.outcome.review, ReviewState::TokenLimit);
+        assert_eq!(run.outcome.status, TurnStatus::Done);
+        assert!(after(&run).same_font(&unchecked()));
     }
 }

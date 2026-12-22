@@ -4,13 +4,13 @@
 use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{
-    AgentMode, ApplyError, AskRequest, StagedChange, StagingFont, Progress, ToolStep, TurnOutcome, TurnRequest, TurnStatus,
+    AgentMode, ApplyError, AskRequest, StagedChange, StagingFont, Progress, ReviewState, ToolStep, TurnOutcome, TurnRequest, TurnStatus,
     run_turn,
 };
 use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates,
 };
-use font_editor_agent::providers::{AiEngineMode, run_cli_prompt_images, send_byok_prompt_images};
+use font_editor_agent::providers::{AiEngineMode, CliImageInput, run_cli_prompt_images, send_byok_prompt_images};
 use font_editor_core::KerningModel;
 use font_editor_agent::{
     PermissionLevel, keyring_store,
@@ -47,6 +47,7 @@ pub(crate) struct Message {
     pub tokens: u64,
     pub changed: Vec<String>,
     pub state: ChangeState,
+    pub review: ReviewState,
 }
 
 impl Message {
@@ -61,6 +62,7 @@ impl Message {
             tokens: 0,
             changed: Vec::new(),
             state: ChangeState::None,
+            review: ReviewState::Off,
         }
     }
 }
@@ -86,6 +88,8 @@ struct Running {
     progress: Option<Progress>,
     /// The request being sent and the limit of this turn.
     step: Option<(usize, usize)>,
+    /// The result is being checked with a picture.
+    reviewing: bool,
 }
 
 /// A change waiting for Apply.
@@ -242,6 +246,15 @@ impl EditorApp {
         limit > 0 && self.ai.tokens_used_session >= limit
     }
 
+    /// Whether the chosen AI can be shown a picture. A command without a known way to take one cannot.
+    fn agent_reads_images(&self) -> bool {
+        match self.ai.config.mode {
+            AiEngineMode::Byok => self.ai_selected_model_supports_vision(),
+            AiEngineMode::Cli => self.ai.config.active_cli().is_some_and(|c| c.image_input != CliImageInput::None),
+            _ => false,
+        }
+    }
+
     pub(crate) fn agent_send(&mut self, ctx: &egui::Context) {
         if let Some(reason) = self.agent_blocker() {
             self.agent.notice = reason.to_string();
@@ -299,6 +312,8 @@ impl EditorApp {
             ui_blocked: self.stage.tour_active || self.stage.preferences_open || self.stage.help.is_some(),
             tokens_used: self.ai.tokens_used_session,
             token_limit: self.ai.config.session_token_limit,
+            reads_images: self.agent_reads_images(),
+            review: self.stage.settings.preferences.agent_review,
         };
         let source = StagingFont::capture(self);
         let project = self.path.clone();
@@ -321,7 +336,7 @@ impl EditorApp {
             let _ = tx.send(Event::Done(Box::new(outcome)));
             repaint.request_repaint();
         });
-        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None, step: None });
+        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None, step: None, reviewing: false });
     }
 
     /// Stop at once. The copy the worker edits is thrown away, so the font stays as it was.
@@ -360,6 +375,10 @@ impl EditorApp {
             loop {
                 match run.rx.try_recv() {
                     Ok(Event::Progress(Progress::Step { now, limit })) => run.step = Some((now, limit)),
+                    Ok(Event::Progress(Progress::Reviewing)) => {
+                        run.reviewing = true;
+                        run.progress = None;
+                    }
                     Ok(Event::Progress(step)) => run.progress = Some(step),
                     Ok(Event::Done(out)) => {
                         outcome = Some(*out);
@@ -408,6 +427,7 @@ impl EditorApp {
         message.flagged = out.flagged;
         message.duration_ms = out.duration_ms;
         message.tokens = out.tokens;
+        message.review = out.review;
         if out.change.is_some() {
             message.changed = out.changed_glyphs;
             message.state = ChangeState::Waiting;
@@ -547,6 +567,10 @@ impl EditorApp {
                         ui.small(text::get("AGENT_AUTO_PRO"));
                     }
                     ui.separator();
+                    if ui.checkbox(&mut self.stage.settings.preferences.agent_review, text::get("AGENT_REVIEW")).changed() {
+                        self.persist_settings();
+                    }
+                    ui.separator();
                     if ui.button(text::get("AGENT_AI_SETTINGS")).clicked() {
                         ui.close();
                         self.dispatch("preferences");
@@ -618,7 +642,7 @@ impl EditorApp {
                 if let Some(run) = &self.agent.running {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(text::get("AGENT_WORKING"));
+                        ui.label(text::get(if run.reviewing { "AGENT_REVIEWING" } else { "AGENT_WORKING" }));
                         if let Some((now, limit)) = run.step {
                             ui.weak(step_of(now, limit));
                         }
@@ -630,7 +654,7 @@ impl EditorApp {
                         Some(Progress::Tool(step)) => {
                             ui.weak(step_line(step));
                         }
-                        Some(Progress::Step { .. }) | None => {}
+                        Some(Progress::Step { .. } | Progress::Reviewing) | None => {}
                     }
                 }
             });
@@ -855,12 +879,27 @@ fn icon(ui: &mut egui::Ui, glyph: &str, key: &'static str) -> egui::Response {
     response
 }
 
+/// What became of the picture check, when there is something to tell.
+fn review_note(review: ReviewState) -> Option<&'static str> {
+    match review {
+        ReviewState::Off | ReviewState::NotNeeded => None,
+        ReviewState::NoImages => Some("AGENT_REVIEW_NO_IMAGES"),
+        ReviewState::TokenLimit => Some("AGENT_REVIEW_TOKEN_LIMIT"),
+        ReviewState::Kept => Some("AGENT_REVIEW_KEPT"),
+        ReviewState::RolledBack => Some("AGENT_REVIEW_ROLLED_BACK"),
+        ReviewState::Failed => Some("AGENT_REVIEW_FAILED"),
+    }
+}
+
 fn agent_reply(ui: &mut egui::Ui, m: &Message) {
     ui.label(&m.text);
     if !m.work.is_empty() {
         egui::CollapsingHeader::new(text::get("AGENT_WORK")).default_open(true).show(ui, |ui| {
             for line in &m.work {
                 ui.small(step_line(line));
+            }
+            if let Some(key) = review_note(m.review) {
+                ui.small(text::get(key));
             }
         });
     }
@@ -900,6 +939,7 @@ fn agent_reply(ui: &mut egui::Ui, m: &Message) {
 mod tests {
     use super::*;
     use font_editor_agent::FontHost;
+    use font_editor_agent::providers::UserCli;
     use font_editor_core::rectangle;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -1029,6 +1069,56 @@ mod tests {
         app.agent_apply();
         assert!(!before.same_font(&StagingFont::capture(&app)));
         assert_eq!(app.agent_chat().last().unwrap().state, ChangeState::Applied);
+    }
+
+    fn cli(image_input: CliImageInput) -> UserCli {
+        UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: true, image_input }
+    }
+
+    #[test]
+    fn tb11_only_a_command_with_a_picture_input_reads_images() {
+        let mut app = app();
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.config.active_cli_id = "c".into();
+        for (input, reads) in [
+            (CliImageInput::ClaudeStream, true),
+            (CliImageInput::FileFlag("-i".into()), true),
+            (CliImageInput::None, false),
+        ] {
+            app.ai.config.clis = vec![cli(input)];
+            assert_eq!(app.agent_reads_images(), reads);
+        }
+        // Other features still treat every command as text only.
+        app.ai.config.clis = vec![cli(CliImageInput::ClaudeStream)];
+        assert!(!app.ai_selected_model_supports_vision());
+    }
+
+    #[test]
+    fn tb09_the_reply_keeps_what_became_of_the_picture_check() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.config.active_cli_id = "c".into();
+        app.ai.config.clis = vec![cli(CliImageInput::ClaudeStream)];
+        assert!(app.stage.settings.preferences.agent_review, "the check starts switched on");
+        start(&mut app, &ctx, scripted());
+        wait(&mut app, &ctx);
+        let reply = app.agent_chat().last().unwrap().clone();
+        assert_eq!((reply.review, reply.text.as_str()), (ReviewState::Kept, "Spacing tidied."));
+        assert_eq!(reply.state, ChangeState::Waiting);
+
+        app.stage.settings.preferences.agent_review = false;
+        start(&mut app, &ctx, scripted());
+        wait(&mut app, &ctx);
+        assert_eq!(app.agent_chat().last().unwrap().review, ReviewState::Off);
+    }
+
+    #[test]
+    fn tb09_the_switch_is_saved_and_older_settings_start_with_it_on() {
+        let old: crate::preferences::Preferences = serde_json::from_str("{}").unwrap();
+        assert!(old.agent_review);
+        let off = crate::preferences::Preferences { agent_review: false, ..old };
+        let read: crate::preferences::Preferences = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!read.agent_review);
     }
 
     #[test]

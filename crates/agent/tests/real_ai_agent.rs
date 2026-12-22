@@ -110,6 +110,8 @@ fn turn(
         ui_blocked: false,
         tokens_used: 0,
         token_limit: 0,
+        reads_images: false,
+        review: false,
     };
     out.push_str(&format!("\n== {mode:?}: {prompt}\n"));
     let outcome = run_turn(

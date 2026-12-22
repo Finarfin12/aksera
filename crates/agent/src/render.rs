@@ -67,7 +67,7 @@ fn blend_pixel(buf: &mut [u8], w: u32, h: u32, x: i32, y: i32, rgba: [u8; 4]) {
     buf[idx + 3] = 255;
 }
 
-fn draw_line(buf: &mut [u8], w: u32, h: u32, x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4], thick: f32) {
+pub(crate) fn draw_line(buf: &mut [u8], w: u32, h: u32, x0: f32, y0: f32, x1: f32, y1: f32, rgba: [u8; 4], thick: f32) {
     let dx = x1 - x0;
     let dy = y1 - y0;
     let steps = dx.abs().max(dy.abs()).ceil().max(1.0) as i32;
@@ -84,7 +84,7 @@ fn draw_line(buf: &mut [u8], w: u32, h: u32, x0: f32, y0: f32, x1: f32, y1: f32,
     }
 }
 
-fn fill_segments_evenodd(buf: &mut [u8], w: u32, h: u32, segs: &[((f32, f32), (f32, f32))], rgba: [u8; 4]) {
+pub(crate) fn fill_segments_evenodd(buf: &mut [u8], w: u32, h: u32, segs: &[((f32, f32), (f32, f32))], rgba: [u8; 4]) {
     if segs.is_empty() {
         return;
     }

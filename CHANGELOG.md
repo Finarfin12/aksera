@@ -1,3 +1,10 @@
+# 0.9.0, 2026-12-22
+
+- **Agent panel (`crates/app/src/agent_panel.rs`, `crates/agent/src/chat_agent.rs`):** a side panel in the left rail (`Ctrl+J`, 280 to 480 px) with chat history, **Ask** and **Agent** modes, **Confirm** and **Automatic**, provider or model picker, and **Send/Stop**. Agent runs at most 8 steps on a private copy of the font and applies the result as one undo step; cancel, error, step limit, or a font edited in the meantime writes nothing. The font check score before and after comes from the same rules as the Check panel. `run_command` is not available to Agent.
+- **Mentions and skills (`crates/agent/src/skills.rs`):** `@` completes glyphs, categories and kerning groups; `/` completes six skills in English and Indonesian.
+- **Permissions:** AI permission levels, Pro rules and the session token limit are unchanged. Read only allows Ask only; Ask first always confirms. MCP tool names and contracts are unchanged.
+- **Tests:** TA-01 to TA-11 unit and panel tests, plus the ignored real-AI test `crates/agent/tests/real_ai_agent.rs`.
+
 # 0.8.0, 2026-12-21
 
 - **Describe a style with a sentence, as a safe draft (`crates/core/src/style_intent.rs`, `crates/app/src/ai_p2.rs`):** **Style dock › Describe style with a sentence** turns a sentence such as "a bit bolder" into ONE supported effect and an amount. The AI only picks the effect and a number; the shape is always computed locally from the original glyphs with the same style engine, so the preview is exact. Unsupported wishes, unknown effects, and missing or non-numeric amounts are refused in words and change nothing. Amounts outside the allowed range are clamped and flagged. An intensity slider re-computes from the originals (never cumulative). Nothing is written before **Apply**; Apply rejects an out-of-date draft, a Pro effect without Pro, zero intensity, and any batch where one glyph fails (all-or-nothing), and is one undo step.

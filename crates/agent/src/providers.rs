@@ -804,6 +804,17 @@ fn read_in_background(mut pipe: impl std::io::Read + Send + 'static) -> std::syn
 
 /// Runs a program without a console window, in a neutral folder, and stops it after `timeout`.
 pub(crate) fn run_cli(cmd: &str, args: &[String], input: Option<&str>, timeout: Duration) -> Result<CliOutput, String> {
+    run_cli_cancellable(cmd, args, input, timeout, None)
+}
+
+/// Like `run_cli`, and also stops the process tree as soon as `cancel` is set.
+fn run_cli_cancellable(
+    cmd: &str,
+    args: &[String],
+    input: Option<&str>,
+    timeout: Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<CliOutput, String> {
     #[cfg(windows)]
     let program = resolve_windows_command(cmd).unwrap_or_else(|| PathBuf::from(cmd));
     #[cfg(not(windows))]
@@ -843,6 +854,10 @@ pub(crate) fn run_cli(cmd: &str, args: &[String], input: Option<&str>, timeout: 
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
+            Ok(None) if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst)) => {
+                stop_process_tree(&mut child);
+                return Err(format!("CLI '{cmd}' was stopped"));
+            }
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(30)),
             Ok(None) => {
                 stop_process_tree(&mut child);
@@ -931,11 +946,29 @@ pub fn run_cli_prompt(cli: &UserCli, prompt: &str) -> Result<(String, u64), Stri
 }
 
 fn run_cli_prompt_within(cli: &UserCli, prompt: &str, timeout: Duration) -> Result<(String, u64), String> {
+    run_cli_prompt_with(cli, prompt, timeout, None)
+}
+
+/// `run_cli_prompt` that a Stop button can interrupt.
+pub fn run_cli_prompt_cancellable(
+    cli: &UserCli,
+    prompt: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(String, u64), String> {
+    run_cli_prompt_with(cli, prompt, CLI_PROMPT_TIMEOUT, Some(cancel))
+}
+
+fn run_cli_prompt_with(
+    cli: &UserCli,
+    prompt: &str,
+    timeout: Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(String, u64), String> {
     let mut args = cli.prompt_args.clone();
     if !cli.prompt_stdin {
         args.push(prompt.to_string());
     }
-    let out = run_cli(&cli.command, &args, cli.prompt_stdin.then_some(prompt), timeout)?;
+    let out = run_cli_cancellable(&cli.command, &args, cli.prompt_stdin.then_some(prompt), timeout, cancel)?;
     let text = out.stdout.trim().to_string();
     if !out.success || text.is_empty() {
         return Err(format!("{}: {}", cli.name, out.reason()));

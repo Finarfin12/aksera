@@ -220,7 +220,7 @@ impl EditorApp {
     }
 
     /// Starting the programs can take seconds, so it never runs on the UI thread.
-    fn start_cli_detection(&mut self) {
+    pub(crate) fn start_cli_detection(&mut self) {
         let (tx, rx) = mpsc::channel();
         self.ai.cli_checked = true;
         self.ai.cli_rx = Some(rx);

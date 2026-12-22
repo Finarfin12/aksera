@@ -1,6 +1,6 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.8.0
+# Aksera 0.9.0
 
 Offline Windows font project editor, built with Rust and egui.
 
@@ -52,6 +52,7 @@ Open **Windows Settings > Apps > Installed apps**, select **Aksera**, and choose
 - **Style dock, freehand tools, and sketch tracing:** apply Bolden/Thin (fixed sidebearings), Slant, Scale width, Round corners, Outline, Shadow, Ink trap, and Stroke to shape with live canvas/dock preview and single undo; draw with Pencil (`N`), Stem brush (`B`, with "From Measure"), Knife (`K`), and Ruler (`G` for UFO 3 guidelines); import PNG/JPG sketches into UFO `images/` and run Auto trace (`marching squares` + `kurbo`).
 - Guided tour includes the "Type a word in preview" step, and Help › Lessons includes Spacing, Check/Clean up, and Style/Sketch lesson cards.
 - Open Settings with Ctrl+, to configure General, Appearance, Saving, Canvas, Shortcuts (Pro), and AI. Changes save immediately to `settings.json`; corrupt files are backed up automatically. Existing `FontEditor` application data migrates safely to `Aksera` on first launch.
+- **Agent panel (`0.9.0`, `Ctrl+J`):** a side panel opened from the left rail that works with the AI engine chosen in **Settings › AI**. Type `@` to name a glyph, category or kerning group, and `/` for one of six skills (`/cek-kualitas`, `/rapikan-spasi`, `/kerning-pasangan`, `/ubah-gaya`, `/buat-glif`, `/paket-rilis`). **Ask** only reads the font. **Agent** works on a private copy for at most 8 steps: nothing reaches the font while it runs, **Stop** or an error leaves it untouched, and the whole turn is one Undo step. With **Confirm** you press **Apply** first; **Automatic** needs Pro. A result is refused when the font changed in the meantime. Each reply shows a work summary, the font check score before and after (computed locally), items that need attention, duration and tokens, with **Show** and **Undo changes**. Chats stay in memory and are never written into the font files.
 - **AI & MCP (off until enabled):** Aksera works completely offline by default with no open pipes, ports, or outbound requests. Enable AI in **Settings › AI** to:
   - **Connect Claude Desktop, Claude Code, or Codex via MCP:** choose an external permission level (Read only, Ask first, or Auto in Pro) then click the install button for Claude Desktop, Claude Code, or Codex, or copy the ready-to-use configuration snippet pointing to `aksera-mcp.exe`. Aksera communicates over a local Windows named pipe (`\\.\pipe\aksera-mcp-<account>`) protected by a per-session random token.
   - **Use an in-app AI engine:** configure your own API key (Anthropic, OpenAI / compatible, or Gemini formats; keys are stored in Windows Credential Manager and never written to settings, project files, or logs; model lists are fetched live from the provider's endpoint) or detect an installed subscription CLI (`claude`, `codex`, `gemini`, or custom).

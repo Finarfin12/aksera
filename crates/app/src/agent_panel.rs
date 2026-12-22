@@ -142,6 +142,7 @@ impl EditorApp {
         self.agent.open = !self.agent.open;
     }
 
+    #[cfg(test)]
     pub(crate) fn agent_running(&self) -> bool {
         self.agent.running.is_some()
     }
@@ -1033,11 +1034,11 @@ mod tests {
 
     /// One frame of the composer with these keys held and pressed.
     fn composer_frame(app: &mut EditorApp, ctx: &egui::Context, modifiers: egui::Modifiers, key: Option<egui::Key>) {
-        let events = key
-            .map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers })
-            .into_iter()
-            .collect();
-        let input = egui::RawInput { modifiers, events, ..Default::default() };
+        let mut events = vec![egui::Event::ModifiersChanged(modifiers)];
+        if let Some(key) = key {
+            events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+        }
+        let input = egui::RawInput { events, ..Default::default() };
         let mut out = ctx.run_ui(input, |ui| {
             egui::Panel::left("agent-test").exact_size(AGENT_DEFAULT).show(ui, |ui| app.agent_composer(ui));
         });

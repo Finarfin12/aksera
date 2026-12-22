@@ -508,12 +508,12 @@ impl EditorApp {
                 label(&settings.response, "AGENT_SETTINGS");
                 let skills = ui.menu_button("/", |ui| {
                     for skill in &SKILLS {
-                        let name = format!("{}  {}", skill.slash, if text::english() { skill.title_en } else { skill.title_id });
+                        let name = format!("{}  {}", skill.slash(text::english()), if text::english() { skill.title_en } else { skill.title_id });
                         let hint = if text::english() { skill.summary_en } else { skill.summary_id };
                         let allowed = skill.allowed_modes.contains(&self.agent.mode);
                         if ui.add_enabled(allowed, egui::Button::new(name)).on_hover_text(hint).clicked() {
                             let rest = font_editor_agent::skills::split_skill(&self.agent.input).1.to_string();
-                            self.agent.input = format!("{} {rest}", skill.slash);
+                            self.agent.input = format!("{} {rest}", skill.slash(text::english()));
                             ui.close();
                         }
                     }
@@ -636,7 +636,8 @@ impl EditorApp {
                 .into_iter()
                 .map(|s| {
                     let title = if text::english() { s.title_en } else { s.title_id };
-                    (s.slash.to_string(), format!("{}  {title}", s.slash))
+                    let slash = s.slash(text::english());
+                    (slash.to_string(), format!("{slash}  {title}"))
                 })
                 .collect(),
             _ => Vec::new(),
@@ -1099,6 +1100,22 @@ mod tests {
         }
         let second = prompts.try_iter().nth(1).unwrap();
         assert!(second.contains("Earlier request: first question\nEarlier reply: first answer"), "{second}");
+    }
+
+    #[test]
+    fn ta09_skill_names_follow_the_app_language() {
+        let mut app = app();
+        app.agent.input = "/".into();
+        for english in [true, false] {
+            text::set_english(english);
+            let shown: Vec<String> = app.agent_suggestions().into_iter().map(|s| s.0).collect();
+            assert!(!shown.is_empty());
+            for skill in SKILLS.iter() {
+                assert!(!shown.contains(&skill.slash(!english).to_string()), "{shown:?}");
+            }
+            assert!(shown.contains(&SKILLS[0].slash(english).to_string()), "{shown:?}");
+        }
+        text::set_english(true);
     }
 
     #[test]

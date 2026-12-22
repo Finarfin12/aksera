@@ -5,7 +5,8 @@ use crate::chat_agent::AgentMode;
 
 pub struct AgentSkill {
     pub id: &'static str,
-    pub slash: &'static str,
+    pub slash_en: &'static str,
+    pub slash_id: &'static str,
     pub title_en: &'static str,
     pub title_id: &'static str,
     pub summary_en: &'static str,
@@ -20,7 +21,8 @@ const AGENT_ONLY: &[AgentMode] = &[AgentMode::Agent];
 pub static SKILLS: [AgentSkill; 6] = [
     AgentSkill {
         id: "quality_check",
-        slash: "/cek-kualitas",
+        slash_en: "/check-quality",
+        slash_id: "/cek-kualitas",
         title_en: "Quality check",
         title_id: "Cek kualitas",
         summary_en: "Run rules C1 to C9 and fix what is safe",
@@ -30,7 +32,8 @@ pub static SKILLS: [AgentSkill; 6] = [
     },
     AgentSkill {
         id: "spacing",
-        slash: "/rapikan-spasi",
+        slash_en: "/tidy-spacing",
+        slash_id: "/rapikan-spasi",
         title_en: "Tidy spacing",
         title_id: "Rapikan spasi",
         summary_en: "Balance sidebearings across glyphs",
@@ -40,7 +43,8 @@ pub static SKILLS: [AgentSkill; 6] = [
     },
     AgentSkill {
         id: "kerning",
-        slash: "/kerning-pasangan",
+        slash_en: "/kern-pairs",
+        slash_id: "/kerning-pasangan",
         title_en: "Pair kerning",
         title_id: "Kerning pasangan",
         summary_en: "Review and adjust common pairs",
@@ -50,7 +54,8 @@ pub static SKILLS: [AgentSkill; 6] = [
     },
     AgentSkill {
         id: "restyle",
-        slash: "/ubah-gaya",
+        slash_en: "/change-style",
+        slash_id: "/ubah-gaya",
         title_en: "Change style",
         title_id: "Ubah gaya",
         summary_en: "Apply a style effect to chosen glyphs",
@@ -60,7 +65,8 @@ pub static SKILLS: [AgentSkill; 6] = [
     },
     AgentSkill {
         id: "new_glyph",
-        slash: "/buat-glif",
+        slash_en: "/new-glyph",
+        slash_id: "/buat-glif",
         title_en: "New glyph",
         title_id: "Buat glif",
         summary_en: "Prepare an empty glyph with its width and code",
@@ -70,7 +76,8 @@ pub static SKILLS: [AgentSkill; 6] = [
     },
     AgentSkill {
         id: "release",
-        slash: "/paket-rilis",
+        slash_en: "/release-pack",
+        slash_id: "/paket-rilis",
         title_en: "Release pack",
         title_id: "Paket rilis",
         summary_en: "Check the font is ready to export",
@@ -80,11 +87,18 @@ pub static SKILLS: [AgentSkill; 6] = [
     },
 ];
 
+impl AgentSkill {
+    /// The command name shown in the app language. Both names always work when typed.
+    pub fn slash(&self, english: bool) -> &'static str {
+        if english { self.slash_en } else { self.slash_id }
+    }
+}
+
 /// The skill a message starts with, and the rest of the message.
 pub fn split_skill(text: &str) -> (Option<&'static AgentSkill>, &str) {
     let trimmed = text.trim();
     let (head, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
-    match SKILLS.iter().find(|s| s.slash == head) {
+    match SKILLS.iter().find(|s| s.slash_en == head || s.slash_id == head) {
         Some(skill) => (Some(skill), rest.trim()),
         None => (None, trimmed),
     }
@@ -133,7 +147,8 @@ pub fn skill_candidates(query: &str, mode: AgentMode) -> Vec<&'static AgentSkill
         .iter()
         .filter(|s| s.allowed_modes.contains(&mode))
         .filter(|s| {
-            s.slash[1..].starts_with(&needle)
+            s.slash_en[1..].starts_with(&needle)
+                || s.slash_id[1..].starts_with(&needle)
                 || s.title_en.to_lowercase().contains(&needle)
                 || s.title_id.to_lowercase().contains(&needle)
         })
@@ -149,7 +164,11 @@ mod tests {
         let mut ids = std::collections::BTreeSet::new();
         let mut slashes = std::collections::BTreeSet::new();
         for s in &SKILLS {
-            assert!(ids.insert(s.id) && slashes.insert(s.slash), "duplicate {}", s.id);
+            assert!(ids.insert(s.id), "duplicate {}", s.id);
+            for name in [s.slash_en, s.slash_id] {
+                assert!(slashes.insert(name), "duplicate {name}");
+                assert_eq!(split_skill(name).0.map(|f| f.id), Some(s.id));
+            }
             for t in [s.title_en, s.title_id, s.summary_en, s.summary_id, s.prompt_template] {
                 assert!(!t.trim().is_empty());
                 for bad in ["\\", "../", "powershell", "cmd.exe", "bash ", "rm -", "http://", "https://"] {
@@ -176,7 +195,8 @@ mod tests {
         assert!(mention_candidates("upp", &glyphs, &groups, 8).contains(&"@uppercase".to_string()));
         assert!(mention_candidates("dig", &glyphs, &groups, 8).contains(&"@digits".to_string()));
         assert!(mention_candidates("kern1", &glyphs, &groups, 8).contains(&"@public.kern1.O".to_string()));
-        assert_eq!(skill_candidates("rap", AgentMode::Agent)[0].slash, "/rapikan-spasi");
+        assert_eq!(skill_candidates("rap", AgentMode::Agent)[0].slash_id, "/rapikan-spasi");
+        assert_eq!(skill_candidates("tidy-s", AgentMode::Agent)[0].id, "spacing");
         assert_eq!(skill_candidates("", AgentMode::Agent).len(), 6);
         assert_eq!(skill_candidates("", AgentMode::Ask).len(), 4);
         assert_eq!(complete_token("fix @A", "@Aacute"), "fix @Aacute ");

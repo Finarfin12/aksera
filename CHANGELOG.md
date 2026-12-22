@@ -4,6 +4,7 @@
 - **Mentions and skills (`crates/agent/src/skills.rs`):** `@` completes glyphs, categories and kerning groups; `/` completes six skills in English and Indonesian.
 - **Permissions:** AI permission levels, Pro rules and the session token limit are unchanged. Read only allows Ask only; Ask first always confirms. MCP tool names and contracts are unchanged.
 - **Tests:** TA-01 to TA-11 unit and panel tests, plus the ignored real-AI test `crates/agent/tests/real_ai_agent.rs`.
+- **Skill names follow the app language:** `/check-quality`, `/tidy-spacing`, `/kern-pairs`, `/change-style`, `/new-glyph` and `/release-pack` in English, with Indonesian names in the Indonesian interface. Either name works when typed.
 
 # 0.8.0, 2026-12-21
 

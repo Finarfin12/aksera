@@ -396,7 +396,7 @@ fn user_prompt(req: &TurnRequest, font: &StagingFont, log: &[String], system_len
         head += &format!("Earlier request: {}\nEarlier reply: {}\n", clip(asked, 500), clip(answered, 800));
     }
     if let Some(skill) = skill {
-        head += &format!("Skill {}: {}\n", skill.slash, skill.prompt_template);
+        head += &format!("Skill {}: {}\n", skill.slash_en, skill.prompt_template);
     }
     head += &format!("Request: {}\n", clip(rest, 4000));
     let budget = CONTEXT_LIMIT.saturating_sub(system_len + head.len() + 64);

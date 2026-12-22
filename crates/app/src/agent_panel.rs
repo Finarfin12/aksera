@@ -4,12 +4,13 @@
 use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{
-    AgentMode, ApplyError, StagedChange, StagingFont, Progress, ToolStep, TurnOutcome, TurnRequest, TurnStatus, run_turn,
+    AgentMode, ApplyError, AskRequest, StagedChange, StagingFont, Progress, ToolStep, TurnOutcome, TurnRequest, TurnStatus,
+    run_turn,
 };
 use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates,
 };
-use font_editor_agent::providers::{AiEngineMode, run_cli_prompt_cancellable, send_byok_prompt};
+use font_editor_agent::providers::{AiEngineMode, run_cli_prompt_images, send_byok_prompt_images};
 use font_editor_core::KerningModel;
 use font_editor_agent::{
     PermissionLevel, keyring_store,
@@ -23,8 +24,8 @@ pub(crate) const AGENT_MAX: f32 = 480.0;
 pub(crate) const AGENT_DEFAULT: f32 = 340.0;
 const COMPOSER_ID: &str = "agent-composer-input";
 
-/// One model call: (system, user) to (answer, tokens).
-pub(crate) type Ask = Box<dyn FnMut(&str, &str) -> Result<(String, u64), String> + Send>;
+/// One model call: the request to (answer, tokens).
+pub(crate) type Ask = Box<dyn FnMut(&AskRequest<'_>) -> Result<(String, u64), String> + Send>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum ChangeState {
@@ -81,7 +82,10 @@ struct Running {
     cancel: Arc<AtomicBool>,
     project: String,
     chat: usize,
+    /// The latest thought or tool call.
     progress: Option<Progress>,
+    /// The request being sent and the limit of this turn.
+    step: Option<(usize, usize)>,
 }
 
 /// A change waiting for Apply.
@@ -134,6 +138,14 @@ impl Default for AgentState {
 }
 
 /// One tool call in the current app language.
+fn pictures<'a>(ask: &AskRequest<'a>) -> Vec<&'a str> {
+    ask.images.iter().map(|i| i.png_base64.as_str()).collect()
+}
+
+fn step_of(now: usize, limit: usize) -> String {
+    text::get("AGENT_STEP_OF").replace("{n}", &now.to_string()).replace("{max}", &limit.to_string())
+}
+
 fn step_line(step: &ToolStep) -> String {
     crate::ai_ui::localized_tool_action_summary(&step.tool, &step.args, text::english())
 }
@@ -241,19 +253,19 @@ impl EditorApp {
         let ask: Ask = match self.ai.config.mode {
             AiEngineMode::Byok => {
                 let provider = self.ai.config.active_provider().cloned();
-                Box::new(move |system, user| {
+                Box::new(move |ask| {
                     let p = provider.as_ref().ok_or("No provider")?;
                     let key = keyring_store::load_api_key(&p.id).ok().flatten().unwrap_or_default();
-                    send_byok_prompt(p, &key, system, user, None)
+                    send_byok_prompt_images(p, &key, ask.system, ask.user, &pictures(ask))
                         .map(|r| (r.text, r.tokens_used))
                         .map_err(|e| e.localized(en))
                 })
             }
             _ => {
                 let cli = self.ai.config.active_cli().cloned();
-                Box::new(move |system, user| {
+                Box::new(move |ask| {
                     let c = cli.as_ref().ok_or("No CLI")?;
-                    run_cli_prompt_cancellable(c, &format!("{system}\n{user}"), &stop)
+                    run_cli_prompt_images(c, &format!("{}\n{}", ask.system, ask.user), &pictures(ask), &stop)
                 })
             }
         };
@@ -309,7 +321,7 @@ impl EditorApp {
             let _ = tx.send(Event::Done(Box::new(outcome)));
             repaint.request_repaint();
         });
-        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None });
+        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None, step: None });
     }
 
     /// Stop at once. The copy the worker edits is thrown away, so the font stays as it was.
@@ -347,6 +359,7 @@ impl EditorApp {
         if let Some(run) = self.agent.running.as_mut() {
             loop {
                 match run.rx.try_recv() {
+                    Ok(Event::Progress(Progress::Step { now, limit })) => run.step = Some((now, limit)),
                     Ok(Event::Progress(step)) => run.progress = Some(step),
                     Ok(Event::Done(out)) => {
                         outcome = Some(*out);
@@ -381,7 +394,10 @@ impl EditorApp {
         let (status, note) = match &out.status {
             TurnStatus::Done => ("OK", None),
             TurnStatus::Cancelled => ("STOPPED", Some(text::get("AGENT_STOPPED").to_string())),
-            TurnStatus::StepLimit => ("LIMIT", Some(text::get("AGENT_STEP_LIMIT").to_string())),
+            TurnStatus::StepLimit => {
+                let key = if out.change.is_some() { "AGENT_STEP_LIMIT_READY" } else { "AGENT_STEP_LIMIT" };
+                ("LIMIT", Some(text::get(key).to_string()))
+            }
             TurnStatus::Failed(e) => ("ERROR", Some(format!("{} {e}", text::get("AGENT_FAILED")))),
         };
         let mut message = Message::new(false, note.unwrap_or_else(|| out.reply.clone()));
@@ -403,8 +419,10 @@ impl EditorApp {
         list.push(message);
         let index = list.len() - 1;
         if let Some(change) = out.change {
+            // Work cut off at the step limit is never applied without a look.
+            let unfinished = out.status == TurnStatus::StepLimit;
             self.agent.pending = Some(Pending { change, project, chat, message: index });
-            if !self.agent_needs_confirm() {
+            if !unfinished && !self.agent_needs_confirm() {
                 self.agent_apply();
             }
         }
@@ -601,6 +619,9 @@ impl EditorApp {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(text::get("AGENT_WORKING"));
+                        if let Some((now, limit)) = run.step {
+                            ui.weak(step_of(now, limit));
+                        }
                     });
                     match &run.progress {
                         Some(Progress::Thought(thought)) => {
@@ -609,7 +630,7 @@ impl EditorApp {
                         Some(Progress::Tool(step)) => {
                             ui.weak(step_line(step));
                         }
-                        None => {}
+                        Some(Progress::Step { .. }) | None => {}
                     }
                 }
             });
@@ -905,7 +926,7 @@ mod tests {
             r#"{"tool_calls":[],"final_reply":"Spacing tidied."}"#,
         ];
         let mut next = 0;
-        Box::new(move |_, _| {
+        Box::new(move |_| {
             next += 1;
             Ok((answers[(next - 1).min(2)].to_string(), 10))
         })
@@ -973,6 +994,44 @@ mod tests {
     }
 
     #[test]
+    fn tb08_work_at_the_step_limit_waits_even_in_automatic() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.agent.auto = true;
+        assert!(!app.agent_needs_confirm(), "Automatic with Pro applies a finished turn by itself");
+        let before = StagingFont::capture(&app);
+        let (reached, at_first) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let mut calls = 0;
+        start(&mut app, &ctx, Box::new(move |_| {
+            calls += 1;
+            if calls == 1 {
+                reached.send(()).unwrap();
+                gate.recv().ok();
+            }
+            let side = 20 + calls;
+            Ok((format!(r#"{{"tool_calls":[{{"name":"set_spacing","arguments":{{"items":[{{"glyph":"A","left":{side},"right":{side}}}]}}}}]}}"#), 1))
+        }));
+        at_first.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.poll_agent(&ctx);
+        assert_eq!(app.agent.running.as_ref().unwrap().step, Some((1, 24)));
+        // The app language is global and another test may switch it.
+        assert_eq!(text::in_language("AGENT_STEP_OF", true), "Step {n} of {max}");
+        assert_eq!(text::in_language("AGENT_STEP_OF", false), "Langkah {n} dari {max}");
+        let shown = step_of(5, 24);
+        assert!(["Step 5 of 24", "Langkah 5 dari 24"].contains(&shown.as_str()));
+        release.send(()).unwrap();
+        wait(&mut app, &ctx);
+        let reply = app.agent_chat().last().unwrap().clone();
+        assert_eq!(reply.state, ChangeState::Waiting);
+        assert_eq!(reply.text, text::get("AGENT_STEP_LIMIT_READY"));
+        assert_eq!(reply.tokens, 24);
+        assert!(before.same_font(&StagingFont::capture(&app)), "nothing changes before Apply");
+        app.agent_apply();
+        assert!(!before.same_font(&StagingFont::capture(&app)));
+        assert_eq!(app.agent_chat().last().unwrap().state, ChangeState::Applied);
+    }
+
+    #[test]
     fn ta07_a_font_edited_meanwhile_is_not_overwritten() {
         let (mut app, ctx) = (app(), egui::Context::default());
         start(&mut app, &ctx, scripted());
@@ -999,14 +1058,14 @@ mod tests {
         let (release, gate) = mpsc::channel::<()>();
         let mut inner = scripted();
         let calls = Mutex::new(0);
-        start(&mut app, &ctx, Box::new(move |s, u| {
+        start(&mut app, &ctx, Box::new(move |ask| {
             let mut n = calls.lock().unwrap();
             *n += 1;
             if *n == 2 {
                 reached.send(()).unwrap();
                 gate.recv().ok();
             }
-            inner(s, u)
+            inner(ask)
         }));
         at_second.recv_timeout(Duration::from_secs(20)).unwrap();
         app.agent_stop();
@@ -1105,7 +1164,7 @@ mod tests {
     fn enter_during_a_turn_keeps_the_typed_text() {
         let (mut app, ctx) = focused_composer("hello");
         let (release, gate) = mpsc::channel::<()>();
-        app.agent_start(&ctx, Arc::new(AtomicBool::new(false)), Box::new(move |_, _| {
+        app.agent_start(&ctx, Arc::new(AtomicBool::new(false)), Box::new(move |_| {
             gate.recv().ok();
             Ok((r#"{"final_reply":"ok"}"#.to_string(), 1))
         }));
@@ -1125,8 +1184,8 @@ mod tests {
         for prompt in ["first question", "second question"] {
             let seen = seen.clone();
             app.agent.input = prompt.into();
-            app.agent_start(&ctx, Arc::new(AtomicBool::new(false)), Box::new(move |_, user| {
-                seen.send(user.to_string()).unwrap();
+            app.agent_start(&ctx, Arc::new(AtomicBool::new(false)), Box::new(move |ask| {
+                seen.send(ask.user.to_string()).unwrap();
                 Ok((r#"{"final_reply":"first answer"}"#.to_string(), 1))
             }));
             wait(&mut app, &ctx);

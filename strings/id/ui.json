@@ -707,6 +707,8 @@
   "AGENT_WORKING": "Sedang bekerja...",
   "AGENT_STOPPED": "Dihentikan. Font tidak berubah.",
   "AGENT_STEP_LIMIT": "Batas langkah tercapai. Font tidak berubah.",
+  "AGENT_STEP_LIMIT_READY": "Batas langkah tercapai. Periksa perubahannya, lalu terapkan atau buang.",
+  "AGENT_STEP_OF": "Langkah {n} dari {max}",
   "AGENT_FAILED": "Permintaan tidak selesai.",
   "AGENT_STALE": "Font berubah saat Agent bekerja, jadi tidak ada yang diterapkan.",
   "AGENT_UNDO_BLOCKED": "Ada perubahan yang lebih baru. Gunakan Urungkan untuk mundur lebih dulu.",

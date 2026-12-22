@@ -4,7 +4,7 @@
 use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{
-    AgentMode, ApplyError, StagedChange, StagingFont, TurnOutcome, TurnRequest, TurnStatus, run_turn,
+    AgentMode, ApplyError, StagedChange, StagingFont, Progress, ToolStep, TurnOutcome, TurnRequest, TurnStatus, run_turn,
 };
 use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates,
@@ -39,7 +39,7 @@ pub(crate) enum ChangeState {
 pub(crate) struct Message {
     pub user: bool,
     pub text: String,
-    pub work: Vec<String>,
+    pub work: Vec<ToolStep>,
     pub flagged: Vec<String>,
     pub score: Option<(u32, u32)>,
     pub duration_ms: u64,
@@ -72,7 +72,7 @@ pub(crate) struct Chats {
 }
 
 enum Event {
-    Progress(String),
+    Progress(Progress),
     Done(Box<TurnOutcome>),
 }
 
@@ -81,7 +81,7 @@ struct Running {
     cancel: Arc<AtomicBool>,
     project: String,
     chat: usize,
-    progress: String,
+    progress: Option<Progress>,
 }
 
 /// A change waiting for Apply.
@@ -133,6 +133,11 @@ impl Default for AgentState {
     }
 }
 
+/// One tool call in the current app language.
+fn step_line(step: &ToolStep) -> String {
+    crate::ai_ui::localized_tool_action_summary(&step.tool, &step.args, text::english())
+}
+
 fn count_text(key: &str, n: usize) -> String {
     let key = if n == 1 { format!("{key}_ONE") } else { key.to_string() };
     text::get(&key).replace("{n}", &n.to_string())
@@ -153,7 +158,10 @@ impl EditorApp {
         self.agent.mode = AgentMode::Agent;
         self.agent_new_chat();
         let mut reply = Message::new(false, if english { "Sample reply: sidebearings of A set to 50 units." } else { "Contoh balasan: jarak sisi A diatur ke 50 unit." });
-        reply.work = vec!["get_spacing".into(), "set_spacing".into()];
+        reply.work = vec![
+            ToolStep { tool: "get_spacing".into(), args: serde_json::json!({ "glyphs": ["A"] }) },
+            ToolStep { tool: "set_spacing".into(), args: serde_json::json!({ "items": [{ "glyph": "A", "left": 50, "right": 50 }] }) },
+        ];
         reply.flagged = vec![if english { "Sample item that needs attention" } else { "Contoh hal yang perlu perhatian" }.into()];
         reply.score = Some((86, 92));
         reply.duration_ms = 4200;
@@ -295,13 +303,13 @@ impl EditorApp {
         let repaint = ctx.clone();
         std::thread::spawn(move || {
             let outcome = run_turn(source, &req, &stop, &mut ask, |step| {
-                let _ = tx.send(Event::Progress(step.to_string()));
+                let _ = tx.send(Event::Progress(step));
                 repaint.request_repaint();
             });
             let _ = tx.send(Event::Done(Box::new(outcome)));
             repaint.request_repaint();
         });
-        self.agent.running = Some(Running { rx, cancel, project, chat, progress: String::new() });
+        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None });
     }
 
     /// Stop at once. The copy the worker edits is thrown away, so the font stays as it was.
@@ -339,7 +347,7 @@ impl EditorApp {
         if let Some(run) = self.agent.running.as_mut() {
             loop {
                 match run.rx.try_recv() {
-                    Ok(Event::Progress(step)) => run.progress = step,
+                    Ok(Event::Progress(step)) => run.progress = Some(step),
                     Ok(Event::Done(out)) => {
                         outcome = Some(*out);
                         break;
@@ -594,8 +602,14 @@ impl EditorApp {
                         ui.spinner();
                         ui.label(text::get("AGENT_WORKING"));
                     });
-                    if !run.progress.is_empty() {
-                        ui.weak(&run.progress);
+                    match &run.progress {
+                        Some(Progress::Thought(thought)) => {
+                            ui.weak(thought);
+                        }
+                        Some(Progress::Tool(step)) => {
+                            ui.weak(step_line(step));
+                        }
+                        None => {}
                     }
                 }
             });
@@ -825,7 +839,7 @@ fn agent_reply(ui: &mut egui::Ui, m: &Message) {
     if !m.work.is_empty() {
         egui::CollapsingHeader::new(text::get("AGENT_WORK")).default_open(true).show(ui, |ui| {
             for line in &m.work {
-                ui.small(line);
+                ui.small(step_line(line));
             }
         });
     }
@@ -1122,10 +1136,40 @@ mod tests {
     }
 
     #[test]
+    fn every_agent_tool_has_a_label_in_both_languages() {
+        for tool in font_editor_agent::A1_TOOLS {
+            let key = crate::ai_ui::tool_label_key(tool.name).unwrap_or_else(|| panic!("no label: {}", tool.name));
+            for english in [true, false] {
+                assert_ne!(text::in_language(key, english), "?", "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn work_lines_follow_the_app_language() {
+        let step = |tool: &str, args: serde_json::Value| ToolStep { tool: tool.into(), args };
+        let one = step("set_spacing", serde_json::json!({ "items": [{}] }));
+        let two = step("set_spacing", serde_json::json!({ "items": [{}, {}] }));
+        let style = step("transform_glyphs", serde_json::json!({ "effect": "slant", "glyphs": ["A"] }));
+        let checks = step("run_checks", serde_json::json!({}));
+        text::set_english(true);
+        assert_eq!(step_line(&one), "Set spacing (1 glyph)");
+        assert_eq!(step_line(&two), "Set spacing (2 glyphs)");
+        assert_eq!(step_line(&style), "Transform glyph style (Slant, 1 glyph)");
+        assert_eq!(step_line(&checks), "Run glyph checks");
+        text::set_english(false);
+        assert_eq!(step_line(&one), "Atur spasi (1 glyph)");
+        assert_eq!(step_line(&two), "Atur spasi (2 glyph)");
+        assert_eq!(step_line(&style), "Ubah gaya glyph (Miringkan, 1 glyph)");
+        assert_eq!(step_line(&checks), "Periksa glyph");
+        text::set_english(true);
+    }
+
+    #[test]
     fn counts_use_the_singular_only_for_one() {
         text::set_english(true);
         for (key, one, many) in [
-            ("AGENT_CHANGED", "Changing 1 glyph", "Changing 2 glyphs"),
+            ("AGENT_CHANGED", "Changed 1 glyph", "Changed 2 glyphs"),
             ("AGENT_WILL_CHANGE", "Ready to change 1 glyph", "Ready to change 2 glyphs"),
             ("AGENT_TOKENS", "1 token", "2 tokens"),
         ] {
@@ -1133,8 +1177,8 @@ mod tests {
             assert_eq!(count_text(key, 2), many);
         }
         text::set_english(false);
-        assert_eq!(count_text("AGENT_CHANGED", 1), "Mengubah 1 glyph");
-        assert_eq!(count_text("AGENT_CHANGED", 2), "Mengubah 2 glyph");
+        assert_eq!(count_text("AGENT_CHANGED", 1), "1 glyph diubah");
+        assert_eq!(count_text("AGENT_CHANGED", 2), "2 glyph diubah");
         text::set_english(true);
     }
 

@@ -21,4 +21,5 @@ pub mod release_package;
 pub mod style_intent;
 pub mod cleanup;
 pub mod freehand;
+pub mod glyph_draft;
 pub mod style;

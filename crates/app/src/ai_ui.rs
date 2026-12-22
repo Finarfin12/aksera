@@ -1537,6 +1537,7 @@ pub fn tool_label_key(tool: &str) -> Option<&'static str> {
         "fix_findings" => Some("AI_ACT_FIX_FINDINGS"),
         "transform_glyphs" => Some("AI_ACT_TRANSFORM_GLYPHS"),
         "create_glyph" => Some("AI_ACT_CREATE_GLYPH"),
+        "set_glyph_contours" => Some("AI_ACT_SET_GLYPH_CONTOURS"),
         "explain_finding" => Some("AI_ACT_EXPLAIN_FINDING"),
         _ => None,
     }
@@ -1610,8 +1611,8 @@ pub fn localized_tool_action_summary(tool: &str, args: &Value, en: bool) -> Stri
                 base
             }
         }
-        "create_glyph" => {
-            if let Some(name) = args.get("name").and_then(Value::as_str) {
+        "create_glyph" | "set_glyph_contours" => {
+            if let Some(name) = args.get("name").or_else(|| args.get("char")).and_then(Value::as_str) {
                 format!("{base} ({name})")
             } else {
                 base
@@ -1667,6 +1668,10 @@ pub fn localize_undo_label(label: &str, en: bool) -> String {
     }
     if let Some(name) = rest.strip_prefix("create glyph '").and_then(|s| s.strip_suffix('\'')) {
         let base = localized_tool_label("create_glyph", en);
+        return format!("AI: {base} ({name})");
+    }
+    if let Some(name) = rest.strip_prefix("draw glyph '").and_then(|s| s.strip_suffix('\'')) {
+        let base = localized_tool_label("set_glyph_contours", en);
         return format!("AI: {base} ({name})");
     }
     label.to_string()

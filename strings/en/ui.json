@@ -476,6 +476,7 @@
   "AI_ACT_FIX_FINDINGS": "Fix findings",
   "AI_ACT_TRANSFORM_GLYPHS": "Transform glyph style",
   "AI_ACT_CREATE_GLYPH": "Create glyph",
+  "AI_ACT_SET_GLYPH_CONTOURS": "Draw glyph",
   "AI_ACT_EXPLAIN_FINDING": "Explain finding",
   "EXPLAIN": "Explain",
   "EXPLAIN_ASK_AI": "Ask AI about this glyph",

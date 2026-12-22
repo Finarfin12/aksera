@@ -972,6 +972,33 @@ fn t181_create_glyph_rules_and_no_delete_tool() {
 }
 
 #[test]
+fn set_glyph_contours_draws_on_the_document_and_undoes_in_one_step() {
+    use font_editor_agent::{ExecutionPolicy, PermissionLevel, execute_tool};
+    let mut app = EditorApp::default();
+    let name = app.document.ensure_char('S');
+    let before = app.document.model(&name).unwrap();
+    let pol = ExecutionPolicy {
+        permission: PermissionLevel::AutoPro,
+        pro: false,
+        ui_blocked: false,
+        tokens_used: 0,
+        token_limit: 0,
+    };
+    let nodes = serde_json::json!([{"x": 80, "y": 0}, {"x": 480, "y": 0}, {"x": 480, "y": 700}, {"x": 80, "y": 700}]);
+    let args = serde_json::json!({"char": "S", "width": 560, "contours": [{"nodes": nodes}]});
+    let out = execute_tool(&mut app, &pol, "set_glyph_contours", args).unwrap();
+    let drawn = app.document.model(&name).unwrap();
+    assert_eq!((drawn.contours.len(), drawn.width), (1, 560.0));
+    let label = out.undo_label.unwrap();
+    for en in [false, true] {
+        let shown = super::ai_ui::localize_undo_label(&label, en);
+        assert!(shown.ends_with(&format!("({name})")) && shown != label, "{shown}");
+    }
+    app.undo();
+    assert_eq!(app.document.model(&name).unwrap(), before);
+}
+
+#[test]
 fn t182_explain_c1_to_c9_offline_id_en() {
     for c in 1..=9 {
         let key = format!("EXPLAIN_C{c}");

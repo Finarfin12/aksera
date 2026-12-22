@@ -707,7 +707,9 @@
   "AGENT_STALE": "The font changed while Agent was working, so nothing was applied.",
   "AGENT_UNDO_BLOCKED": "There are newer changes. Use Undo to step back through them first.",
   "AGENT_WILL_CHANGE": "Ready to change {n} glyphs",
+  "AGENT_WILL_CHANGE_ONE": "Ready to change {n} glyph",
   "AGENT_CHANGED": "Changing {n} glyphs",
+  "AGENT_CHANGED_ONE": "Changing {n} glyph",
   "AGENT_APPLY": "Apply",
   "AGENT_DISCARD": "Discard",
   "AGENT_SHOW": "Show",
@@ -718,6 +720,7 @@
   "AGENT_COPY": "Copy",
   "AGENT_SECONDS": "{n} s",
   "AGENT_TOKENS": "{n} tokens",
+  "AGENT_TOKENS_ONE": "{n} token",
   "AGENT_STATE_UNDONE": "Changes undone.",
   "AGENT_STATE_DISCARDED": "Changes not applied."
 }

@@ -134,7 +134,8 @@ impl Default for AgentState {
 }
 
 fn count_text(key: &str, n: usize) -> String {
-    text::get(key).replace("{n}", &n.to_string())
+    let key = if n == 1 { format!("{key}_ONE") } else { key.to_string() };
+    text::get(&key).replace("{n}", &n.to_string())
 }
 
 impl EditorApp {
@@ -1118,6 +1119,23 @@ mod tests {
         }
         let second = prompts.try_iter().nth(1).unwrap();
         assert!(second.contains("Earlier request: first question\nEarlier reply: first answer"), "{second}");
+    }
+
+    #[test]
+    fn counts_use_the_singular_only_for_one() {
+        text::set_english(true);
+        for (key, one, many) in [
+            ("AGENT_CHANGED", "Changing 1 glyph", "Changing 2 glyphs"),
+            ("AGENT_WILL_CHANGE", "Ready to change 1 glyph", "Ready to change 2 glyphs"),
+            ("AGENT_TOKENS", "1 token", "2 tokens"),
+        ] {
+            assert_eq!(count_text(key, 1), one);
+            assert_eq!(count_text(key, 2), many);
+        }
+        text::set_english(false);
+        assert_eq!(count_text("AGENT_CHANGED", 1), "Mengubah 1 glyph");
+        assert_eq!(count_text("AGENT_CHANGED", 2), "Mengubah 2 glyph");
+        text::set_english(true);
     }
 
     #[test]

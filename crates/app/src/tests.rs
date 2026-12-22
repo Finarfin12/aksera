@@ -3041,6 +3041,7 @@ mod p2_assist {
 
     #[test]
     fn t_f5a_unknown_license_is_never_guessed_and_forbidden_claims_are_dropped() {
+        text::set_english(true);
         let mut app = app_fx();
         ask_release(
             &mut app,
@@ -3114,5 +3115,61 @@ mod p2_assist {
             assert!(!d.ai_error.is_empty(), "{bad:?}");
             assert!(!app.ai.assist_busy);
         }
+    }
+
+    #[test]
+    fn t_f5d_release_text_follows_the_app_language() {
+        text::set_english(false);
+        let mut app = app_fx();
+        app.document.font.font_info.family_name = None;
+        app.document.font.font_info.style_name = None;
+        app.p2_open_release();
+        let id = app.p2_release_text();
+        text::set_english(true);
+        app.p2_open_release();
+        let en = app.p2_release_text();
+        assert!(id.contains("Lisensi: belum ditentukan"), "{id}");
+        assert!(id.contains("Font ini punya"), "{id}");
+        assert!(!id.contains("not determined") && !id.contains("missing"));
+        assert!(en.contains("License: not determined"), "{en}");
+        assert!(!id.contains("unnamed") && !en.contains("unnamed"));
+        text::set_english(false);
+    }
+
+    #[test]
+    fn t_f5e_dialogs_stay_inside_small_windows() {
+        for en in [true, false] {
+            text::set_english(en);
+            for size in [Vec2::new(1366.0, 768.0), Vec2::new(1024.0, 640.0)] {
+                for release in [true, false] {
+                    let mut app = app_fx();
+                    if release {
+                        app.p2_open_release();
+                    } else {
+                        app.p2_open_style(1);
+                    }
+                    let ctx = egui::Context::default();
+                    let screen = Rect::from_min_size(Pos2::ZERO, size);
+                    for _ in 0..6 {
+                        let input = egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        };
+                        let mut out = ctx.run_ui(input, |ui| app.ai_p2_ui(ui.ctx()));
+                        out.textures_delta.clear();
+                    }
+                    let title = if release { "p2-release" } else { "p2-style" };
+                    let r = ctx
+                        .memory(|m| m.area_rect(egui::Id::unique(title)))
+                        .expect("dialog is open");
+                    assert!(screen.contains_rect(r), "{title} {size:?}: {r:?}");
+                    assert!(
+                        (r.center() - screen.center()).length() < 40.0,
+                        "{title} {size:?} not centred: {r:?}"
+                    );
+                }
+            }
+        }
+        text::set_english(false);
     }
 }

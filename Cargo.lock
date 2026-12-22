@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "aksera-mcp"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "rmcp",
  "schemars",
@@ -1398,7 +1398,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "font-editor-agent"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64 0.23.1",
  "font-editor-core",
@@ -1412,7 +1412,7 @@ dependencies = [
 
 [[package]]
 name = "font-editor-app"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64 0.23.1",
  "eframe",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "font-editor-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "kurbo 0.13.1",
  "linesweeper",
@@ -1443,7 +1443,7 @@ dependencies = [
 
 [[package]]
 name = "font-editor-io"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "font-editor-core",
  "fontc",

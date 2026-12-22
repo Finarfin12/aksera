@@ -11,7 +11,9 @@ use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates, split_skill,
 };
 use crate::agent_extras::{Card, Draft, Queued, Reference, ReplyAction, agent_cards, agent_reply, elapsed_text};
+use crate::agent_brief_ui::BriefForm;
 use crate::agent_skills_ui::SkillForm;
+use font_editor_agent::font_brief::FontBrief;
 use font_editor_agent::user_skills::UserSkill;
 use font_editor_agent::providers::{AiEngineMode, CliImageInput, run_cli_prompt_images, send_byok_prompt_images};
 use font_editor_core::KerningModel;
@@ -59,6 +61,8 @@ pub(crate) struct Message {
     pub attachments: Vec<String>,
     /// Set on the reply of a failed turn.
     pub retry: Option<Box<Draft>>,
+    /// A font brief the agent suggests. It is kept only when the user saves it.
+    pub proposal: Option<Box<FontBrief>>,
 }
 
 impl Message {
@@ -78,6 +82,7 @@ impl Message {
             cards: Vec::new(),
             attachments: Vec::new(),
             retry: None,
+            proposal: None,
         }
     }
 }
@@ -87,6 +92,11 @@ impl Message {
 pub(crate) struct Chats {
     pub list: Vec<Vec<Message>>,
     pub current: usize,
+    pub brief: FontBrief,
+    /// The file on disk must not be overwritten.
+    pub locked: bool,
+    /// A first save or Save as failed here, so nothing of this goes to disk yet.
+    pub unsaved: bool,
 }
 
 enum Event {
@@ -143,6 +153,7 @@ pub(crate) struct AgentState {
     /// The folder the skills were read from.
     pub(crate) skills_folder: Option<std::path::PathBuf>,
     pub(crate) skill_form: Option<SkillForm>,
+    pub(crate) brief_form: Option<BriefForm>,
     pub(crate) running: Option<Running>,
     stopped: Vec<mpsc::Receiver<Event>>,
     /// Shared with the running turn's AI call; see `Message::estimated`.
@@ -168,6 +179,7 @@ impl Default for AgentState {
             skills: Vec::new(),
             skills_folder: None,
             skill_form: None,
+            brief_form: None,
             running: None,
             stopped: Vec::new(),
             estimated: Arc::default(),
@@ -250,7 +262,54 @@ impl EditorApp {
         self.agent.chats.get_mut(project)?.list.get_mut(chat)?.get_mut(message)
     }
 
+    /// Chats of `project` with work still pointing at them.
+    pub(crate) fn agent_busy_chats(&self, project: &str) -> BTreeSet<usize> {
+        let running = self.agent.running.iter().map(|r| (&r.project, r.chat));
+        let pending = self.agent.pending.iter().map(|p| (&p.project, p.chat));
+        let queued = self.agent.queue.iter().map(|q| (&q.project, q.chat));
+        running.chain(pending).chain(queued).filter(|(p, _)| p.as_str() == project).map(|(_, chat)| chat).collect()
+    }
+
+    /// Chats changed place: move everything that points at one. `None` means the chat is gone.
+    pub(crate) fn agent_remap(&mut self, from: &str, to: &str, map: impl Fn(usize) -> Option<usize>) {
+        self.agent.queue.retain_mut(|q| {
+            if q.project != from {
+                return true;
+            }
+            let Some(chat) = map(q.chat) else {
+                return false;
+            };
+            (q.project, q.chat) = (to.to_string(), chat);
+            true
+        });
+        if let Some(mut run) = self.agent.running.take_if(|r| r.project == from) {
+            match map(run.chat) {
+                Some(chat) => {
+                    (run.project, run.chat) = (to.to_string(), chat);
+                    self.agent.running = Some(run);
+                }
+                None => {
+                    run.cancel.store(true, Ordering::SeqCst);
+                    self.agent.stopped.push(run.rx);
+                }
+            }
+        }
+        if let Some(mut p) = self.agent.pending.take_if(|p| p.project == from)
+            && let Some(chat) = map(p.chat)
+        {
+            (p.project, p.chat) = (to.to_string(), chat);
+            self.agent.pending = Some(p);
+        }
+        if let Some(mut a) = self.agent.applied.take_if(|a| a.project == from)
+            && let Some(chat) = map(a.chat)
+        {
+            (a.project, a.chat) = (to.to_string(), chat);
+            self.agent.applied = Some(a);
+        }
+    }
+
     pub(crate) fn agent_new_chat(&mut self) {
+        self.agent_load();
         let chats = self.agent.chats.entry(self.path.clone()).or_default();
         if chats.list.last().is_none_or(|c| !c.is_empty()) {
             chats.list.push(Vec::new());
@@ -298,7 +357,7 @@ impl EditorApp {
     }
 
     /// What the composer holds, as a request.
-    fn agent_draft(&self) -> Draft {
+    pub(crate) fn agent_draft(&self) -> Draft {
         Draft {
             prompt: self.agent.input.trim().to_string(),
             mode: self.agent.mode,
@@ -396,6 +455,7 @@ impl EditorApp {
             return false;
         }
         let prompt = draft.prompt.clone();
+        self.agent_load();
         self.agent_discard();
         self.agent.notice.clear();
         self.agent_skills_refresh(false);
@@ -416,12 +476,14 @@ impl EditorApp {
             ui_blocked: self.stage.tour_active
                 || self.stage.preferences_open
                 || self.stage.help.is_some()
-                || self.agent.skill_form.is_some(),
+                || self.agent.skill_form.is_some()
+                || self.agent.brief_form.is_some(),
             tokens_used: self.ai.tokens_used_session,
             token_limit: self.ai.config.session_token_limit,
             reads_images: self.agent_reads_images(),
             review: self.stage.settings.preferences.agent_review,
             skills: self.agent.skills.clone(),
+            brief: self.agent_brief().to_prompt(),
         };
         let source = StagingFont::capture(self);
         let project = self.path.clone();
@@ -456,6 +518,8 @@ impl EditorApp {
             progress: None,
             reviewing: false,
         });
+        let project = self.path.clone();
+        self.agent_save(&project);
         true
     }
 
@@ -472,6 +536,7 @@ impl EditorApp {
         }
         self.agent_hold_queue(&run.project, run.chat);
         self.agent.stopped.push(run.rx);
+        self.agent_save(&run.project);
     }
 
     pub(crate) fn poll_agent(&mut self, ctx: &egui::Context) {
@@ -530,6 +595,7 @@ impl EditorApp {
                 message.retry = Some(Box::new(run.draft));
                 chat.push(message);
             }
+            self.agent_save(&run.project);
         }
         if let Some(out) = outcome
             && let Some(run) = self.agent.running.take()
@@ -567,6 +633,7 @@ impl EditorApp {
         message.tokens = out.tokens;
         message.estimated = self.agent.estimated.load(Ordering::Relaxed);
         message.review = out.review;
+        message.proposal = out.brief.map(Box::new);
         if out.change.is_some() {
             message.changed = out.changed_glyphs;
             message.state = ChangeState::Waiting;
@@ -580,11 +647,12 @@ impl EditorApp {
         if let Some(change) = out.change {
             // Work cut off at the step limit is never applied without a look.
             let unfinished = out.status == TurnStatus::StepLimit;
-            self.agent.pending = Some(Pending { change, project, chat, message: index });
+            self.agent.pending = Some(Pending { change, project: project.clone(), chat, message: index });
             if !unfinished && !self.agent_needs_confirm() {
                 self.agent_apply();
             }
         }
+        self.agent_save(&project);
     }
 
     /// Write the waiting change into the font as one undo step.
@@ -625,12 +693,14 @@ impl EditorApp {
         if let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
             m.state = state;
         }
+        self.agent_save(&p.project);
     }
 
     pub(crate) fn agent_discard(&mut self) {
         if let Some(p) = self.agent.pending.take()
             && let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
                 m.state = ChangeState::Discarded;
+                self.agent_save(&p.project);
             }
     }
 
@@ -656,6 +726,7 @@ impl EditorApp {
         if let Some(m) = self.agent_message(&a.project, a.chat, a.message) {
             m.state = ChangeState::Undone;
         }
+        self.agent_save(&a.project);
     }
 
     /// Mark the changed glyphs and open the first one.
@@ -673,6 +744,7 @@ impl EditorApp {
     }
 
     pub(crate) fn agent_panel_ui(&mut self, ui: &mut egui::Ui) {
+        self.agent_load();
         self.agent_skills_refresh(false);
         let back = self.backdrop();
         egui::Panel::top("agent-head")
@@ -764,8 +836,14 @@ impl EditorApp {
                 if let Some(name) = open {
                     self.agent_skill_open(name.as_deref());
                 }
+                if icon(ui, ico::NOTE_PENCIL, "AGENT_BRIEF").clicked() {
+                    self.agent_brief_open(None);
+                }
                 let history = ui.menu_button(ico::CLOCK_COUNTER_CLOCKWISE, |ui| {
-                    let Some(chats) = self.agent.chats.get_mut(&self.path) else {
+                    if self.agent_unsaved() {
+                        ui.small(text::get("AGENT_UNSAVED_PROJECT"));
+                    }
+                    let Some(chats) = self.agent.chats.get_mut(&self.path).filter(|c| c.list.iter().any(|c| !c.is_empty())) else {
                         ui.weak(text::get("AGENT_NO_HISTORY"));
                         return;
                     };
@@ -781,6 +859,24 @@ impl EditorApp {
                     if let Some(i) = chosen {
                         chats.current = i;
                     }
+                    let current = chats.current;
+                    let open = chats.list.get(current).is_some_and(|c| !c.is_empty());
+                    ui.separator();
+                    // Deleting takes a second click.
+                    if open {
+                        ui.menu_button(text::get("AGENT_DELETE_CHAT"), |ui| {
+                            if ui.button(text::get("AGENT_DELETE_CONFIRM")).clicked() {
+                                self.agent_delete_chat(current);
+                                ui.close();
+                            }
+                        });
+                    }
+                    ui.menu_button(text::get("AGENT_DELETE_CHATS"), |ui| {
+                        if ui.button(text::get("AGENT_DELETE_CONFIRM")).clicked() {
+                            self.agent_delete_chats();
+                            ui.close();
+                        }
+                    });
                 });
                 label(&history.response, "AGENT_HISTORY");
                 if icon(ui, ico::PLUS, "AGENT_NEW_CHAT").clicked() {
@@ -793,9 +889,12 @@ impl EditorApp {
     fn agent_messages(&mut self, ui: &mut egui::Ui) {
         let messages = self.agent_chat().to_vec();
         let glyphs = self.document.names();
+        let brief = self.agent_brief();
         let busy = self.agent.running.is_some();
         let mut show = None;
         let mut retry = None;
+        let mut keep = None;
+        let mut review = None;
         egui::ScrollArea::vertical()
             .id_salt("agent-messages")
             .auto_shrink([false, false])
@@ -820,7 +919,9 @@ impl EditorApp {
                                 }
                             });
                         } else {
-                            match agent_reply(ui, m, &glyphs, busy) {
+                            match agent_reply(ui, m, &glyphs, &brief, busy) {
+                                Some(ReplyAction::SaveBrief(p)) => keep = Some(p),
+                                Some(ReplyAction::ReviewBrief(p)) => review = Some(p),
                                 Some(ReplyAction::Show(name)) => show = Some(name),
                                 Some(ReplyAction::Retry) => retry = Some(i),
                                 None => {}
@@ -852,6 +953,14 @@ impl EditorApp {
         }
         if let Some(message) = retry {
             self.agent_retry(&ui.ctx().clone(), message);
+        }
+        if let Some(proposal) = keep {
+            let mut brief = brief;
+            brief.fill(*proposal);
+            self.agent_brief_keep(brief);
+        }
+        if let Some(proposal) = review {
+            self.agent_brief_open(Some(*proposal));
         }
     }
 

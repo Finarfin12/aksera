@@ -29,9 +29,11 @@ mod photo_ui;
 mod import_ui;
 mod updater;
 mod update_ui;
+mod agent_brief_ui;
 mod agent_extras;
 mod agent_panel;
 mod agent_skills_ui;
+mod agent_store;
 #[cfg(test)] mod tests;
 use std::collections::BTreeMap;
 
@@ -184,9 +186,9 @@ impl EditorApp {
         if let Some(path)=self.stage.next_path.take(){self.path=path;}
         if matches!(op,Pending::Save){self.stage.settings.last_path=Some(self.path.clone());self.persist_settings();}
         match op {
-            Pending::New=>{self.notify(text::READY());self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.document=Document::default();self.glyph=Glyph::default();self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.path.clear();self.active_name="a".into();self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.reset_selection();self.fit=true;self.restore_tabs(true);}
-            Pending::Open=>match Document::open(&PathBuf::from(self.path.trim())) {Ok((d,g))=>{self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.active_name=d.preferred_name().unwrap();self.document=d;self.glyph=g;self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.snap.metric_y=self.document.metrics();self.reset_selection();self.fit=true;self.notify(text::LOADED());self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.stage.settings.last_path=Some(self.path.clone());self.restore_tabs(false);self.persist_settings();},Err(e)=>{self.path=previous_path;self.fail(e);}},
-            Pending::Save=>match self.save_all(){Ok(())=>{self.stage.save_error.clear();self.notify(text::SAVED());},Err(e)=>{self.stage.save_error=e.clone();if self.stage.info!=stage2::Info::load(&self.document)||self.stage.info.family.trim().is_empty()||self.stage.info.style.trim().is_empty(){self.stage.error=e.clone();self.stage.tab=1;}self.fail(e);}},
+            Pending::New=>{self.notify(text::READY());self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.document=Document::default();self.glyph=Glyph::default();self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.path.clear();self.active_name="a".into();self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.reset_selection();self.fit=true;self.restore_tabs(true);self.agent_forget_unsaved();}
+            Pending::Open=>match Document::open(&PathBuf::from(self.path.trim())) {Ok((d,g))=>{self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.active_name=d.preferred_name().unwrap();self.document=d;self.glyph=g;self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.snap.metric_y=self.document.metrics();self.reset_selection();self.fit=true;self.notify(text::LOADED());self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.stage.settings.last_path=Some(self.path.clone());self.restore_tabs(false);self.persist_settings();self.agent_forget_unsaved();},Err(e)=>{self.path=previous_path;self.fail(e);}},
+            Pending::Save=>match self.save_all(){Ok(())=>{self.stage.save_error.clear();self.notify(text::SAVED());self.agent_follow_save(&previous_path,true);},Err(e)=>{self.agent_follow_save(&previous_path,false);self.stage.save_error=e.clone();if self.stage.info!=stage2::Info::load(&self.document)||self.stage.info.family.trim().is_empty()||self.stage.info.style.trim().is_empty(){self.stage.error=e.clone();self.stage.tab=1;}self.fail(e);}},
             Pending::Quit=>{},
             Pending::Clear=>{self.edit(|g|{g.contours.clear();g.components.clear();});self.reset_selection();},
         }
@@ -567,7 +569,7 @@ impl eframe::App for EditorApp {
         self.handle_shortcuts(&ctx);
         if self.pending.is_some()||self.update.pending_installer.is_some()||self.stage.preferences_open||self.stage.recovery {ui.disable();}
         self.sync_tabs();self.shell(ui,frame);
-        self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.ai_assist_ui(&ctx);self.ai_p2_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.agent_skill_dialog_ui(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.ai_assist_ui(&ctx);self.ai_p2_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.agent_skill_dialog_ui(&ctx);self.agent_brief_dialog_ui(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
         #[cfg(any(debug_assertions,feature="qa"))]
         if !self.was_dragging && self.qa_path.is_some() {self.write_qa();}
         if let Some(op)=self.pending {egui::Window::new(text::CONFIRM()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(&ctx,|ui| {ui.label(if matches!(op,Pending::Save){text::REPLACE()}else if matches!(op,Pending::Clear){text::CLEAR_CONFIRM()}else{text::DISCARD()});ui.horizontal(|ui|{if ui.button(text::YES()).clicked(){self.pending=None;if matches!(op,Pending::Quit){self.stage.info=stage2::Info::load(&self.document);self.stage.metadata_dirty=false;self.clear_recovery();self.saved=self.glyph.clone();for b in self.buffers.values_mut(){b.saved=b.glyph.clone();}ctx.send_viewport_cmd(egui::ViewportCommand::Close);}else{self.confirm_pending(op);}}if ui.button(text::CANCEL()).clicked(){self.cancel_pending();}});});}

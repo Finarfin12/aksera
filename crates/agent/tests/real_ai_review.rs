@@ -99,6 +99,7 @@ fn real_ai_checks_its_drawing_with_a_picture() {
     let folder = std::path::PathBuf::from(std::env::var_os("AKSERA_REAL_AI_OUT").expect("AKSERA_REAL_AI_OUT is required"));
     let cli = selected_cli();
     let req = TurnRequest {
+        brief: String::new(),
         references: Vec::new(),
         mode: AgentMode::Agent,
         prompt: "Redraw @A as a capital letter A with two slanted strokes and a crossbar, strokes about 80 units thick.".into(),

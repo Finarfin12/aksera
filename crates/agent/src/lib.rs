@@ -1,5 +1,6 @@
 pub mod assistance;
 pub mod chat_agent;
+pub mod font_brief;
 pub mod skills;
 pub mod user_skills;
 pub mod keyring_store;

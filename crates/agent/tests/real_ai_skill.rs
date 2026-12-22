@@ -109,6 +109,7 @@ fn real_ai_opens_the_matching_skill() {
     };
     // Only the skill text says which number to use, so the result shows it was read.
     let req = TurnRequest {
+        brief: String::new(),
         references: Vec::new(),
         mode: AgentMode::Agent,
         prompt: "Prepare the spacing of @A for posters.".into(),

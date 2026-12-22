@@ -14,7 +14,10 @@
 - **No session token limit from the start (`providers.rs`):** a saved 50,000 changes to **No limit** once; other values stay, and 50,000 entered afterwards is kept.
 - **Suggestions, Try again and a queue (`agent_extras.rs`):** suggestions in an empty chat, one retry button on a failed turn, up to 5 waiting requests; the queue pauses when a turn does not finish.
 - **Reference pictures (`agent_extras.rs`, `import_ui.rs`):** up to 3 PNG or JPG pictures by button, drag or paste, re-encoded without metadata at up to 1,200 px. **They are sent to the chosen AI provider.** Adds the eframe `clipboard` feature.
-- **Tests:** TB-01 to TB-20, TB-26 to TB-31 and TB-39 to TB-41, plus the ignored real-AI tests `crates/agent/tests/real_ai_image.rs` and `real_ai_review.rs`, and `real_ai_skill.rs`.
+- **Font brief (`crates/agent/src/font_brief.rs`, `crates/app/src/agent_brief_ui.rs`):** eight optional columns per project. **Fill from font** measures without AI, `propose_brief` only suggests, and nothing is kept before **Save brief**. **The saved brief, at most 4,000 characters, is sent to the chosen AI provider with every request of that project** as design direction, not permission.
+- **Saved chats (`crates/app/src/agent_store.rs`):** chats and the brief are stored on the computer in `agent-chats` in the app data folder, one versioned JSON file per project location, never in font or project files and without API keys, pictures or glyph outlines. At most 50 chats and 5 MB per project. A broken file is renamed to `.rusak`, a file from a newer version is not overwritten. **Save as** takes the chats along, and one chat or all chats can be deleted.
+- **Continue queue** now releases only the waiting requests of the open chat.
+- **Tests:** TB-01 to TB-20, TB-26 to TB-41, plus the ignored real-AI tests `crates/agent/tests/real_ai_image.rs` and `real_ai_review.rs`, and `real_ai_skill.rs`.
 
 # 0.9.1, 2026-12-22
 

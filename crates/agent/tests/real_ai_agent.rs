@@ -103,6 +103,7 @@ fn turn(
     out: &mut String,
 ) -> TurnOutcome {
     let req = TurnRequest {
+        brief: String::new(),
         references: Vec::new(),
         mode,
         prompt: prompt.into(),
@@ -208,6 +209,7 @@ fn real_ai_agent_reads_a_reference_picture() {
     };
     let png = to_base64(&render_glyph_png(&sketch, 1000, 800.0, -200.0, 600).unwrap());
     let req = TurnRequest {
+        brief: String::new(),
         references: vec![AskImage { label: "sketch.png".into(), png_base64: png }],
         mode: AgentMode::Ask,
         prompt: "Which capital letter is drawn in my reference picture? Answer with that one letter.".into(),

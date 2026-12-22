@@ -290,6 +290,7 @@ pub fn style_prompt(en: bool, sentence: &str) -> String {
     let lang = if en { "English" } else { "Indonesian" };
     format!(
         "{RULES}\nTask: map the user's style request to ONE supported effect. Supported effects: {STYLE_EFFECTS}.\n\
+When a supported effect is chosen without an explicit number, pick a sensible non-zero amount in that effect's range (small for subtle/a bit, medium for moderate, larger for strong).\n\
 If the request needs anything else (new shapes, other letters, redrawing, merging fonts), set \"effect\" to \"unsupported\" \
 and explain why in {lang}. Explain your reading in one short sentence in {lang}.\n\
 Schema: {{\"effect\": string, \"amount\": number, \"explanation\": string}}\n<data>\n{}\n</data>",

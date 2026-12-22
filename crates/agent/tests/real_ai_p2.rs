@@ -2,17 +2,15 @@
 //! Run by hand, spends 4 requests total:
 //! `AKSERA_REAL_AI_OUT=<file> cargo test -p font-editor-agent --test real_ai_p2 -- --ignored --nocapture`
 use font_editor_agent::assistance::*;
-use font_editor_agent::providers::{run_cli_prompt, UserCli};
+use font_editor_agent::providers::{run_cli_prompt, AiConfig, PresetsFile, UserCli};
 
-fn claude() -> UserCli {
-    UserCli {
-        id: "claude".into(),
-        name: "Claude Code".into(),
-        command: "claude".into(),
-        version_args: vec![],
-        prompt_args: vec!["-p".into(), "--output-format".into(), "text".into()],
-        prompt_stdin: false,
-    }
+fn selected_cli() -> UserCli {
+    let want = std::env::var("AKSERA_REAL_AI_CLI").unwrap_or_else(|_| "claude".into());
+    let cfg = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+    cfg.clis
+        .into_iter()
+        .find(|c| c.id == want)
+        .unwrap_or_else(|| panic!("Unknown AKSERA_REAL_AI_CLI preset: {want}"))
 }
 
 fn log(out: &mut String, s: String) {
@@ -26,7 +24,7 @@ fn log(out: &mut String, s: String) {
 fn real_ai_p2_four_requests() {
     let path = std::env::var_os("AKSERA_REAL_AI_OUT")
         .expect("AKSERA_REAL_AI_OUT is required when running this ignored test");
-    let cli = claude();
+    let cli = selected_cli();
     let mut out = String::new();
     // F4: one supported sentence, one unsupported sentence.
     for sentence in [

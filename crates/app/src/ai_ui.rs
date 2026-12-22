@@ -938,6 +938,7 @@ impl EditorApp {
                             version_args: vec!["--version".into()],
                             prompt_args: args,
                             prompt_stdin: false,
+                            image_input: Default::default(),
                         });
                         self.ai.config.active_cli_id = id;
                         self.start_cli_detection();

@@ -44,7 +44,8 @@
       "command": "claude",
       "version_args": ["--version"],
       "prompt_args": ["-p", "--safe-mode", "--tools", "", "--no-session-persistence"],
-      "prompt_stdin": true
+      "prompt_stdin": true,
+      "image_input": "claude_stream"
     },
     {
       "id": "codex",
@@ -52,7 +53,8 @@
       "command": "codex",
       "version_args": ["--version"],
       "prompt_args": ["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-"],
-      "prompt_stdin": true
+      "prompt_stdin": true,
+      "image_input": { "file_flag": "-i" }
     },
     {
       "id": "gemini",

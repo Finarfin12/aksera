@@ -1,3 +1,11 @@
+# 0.10.0, not yet released
+
+- **Longer Agent turns (`crates/agent/src/chat_agent.rs`):** up to 24 steps in **Agent** and 8 in **Ask**. The last two steps ask the model to tidy up and answer. Three identical calls in a row with the same result stop the turn.
+- **Work at the step limit is kept (`chat_agent.rs`, `crates/app/src/agent_panel.rs`):** it is offered with **Apply** and **Discard**, also in **Automatic**. **Stop** and errors still leave no change.
+- **Step counter (`crates/app/src/agent_panel.rs`):** the panel shows "Step 5 of 24" while a turn runs.
+- **Picture input for AI engines (`crates/agent/src/providers.rs`, `ai-provider-presets.json`):** groundwork for later steps of 0.10.0; no screen sends pictures yet. API providers accept several pictures. The Claude Code preset takes them as stream input and the Codex preset as temporary PNG files that are removed after the run. Saved settings that still match the shipped command learn this; edited commands and Gemini CLI stay text only.
+- **Tests:** TB-01 to TB-08, plus the ignored real-AI test `crates/agent/tests/real_ai_image.rs`.
+
 # 0.9.1, 2026-12-22
 
 - **Draw and redraw glyphs from a prompt (`crates/agent/src/lib.rs`, `chat_agent.rs`, `skills.rs`):** the new tool `set_glyph_contours` replaces the contours, and optionally the width, of one existing glyph as one undo step. Anchors stay, and a glyph built from components is refused. `match` reports the stem of a reference glyph next to the stem of the drawing. `/new-glyph` now reads related glyphs, creates the glyph when it is missing, and draws it.

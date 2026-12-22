@@ -707,6 +707,8 @@
   "AGENT_WORKING": "Working...",
   "AGENT_STOPPED": "Stopped. The font was not changed.",
   "AGENT_STEP_LIMIT": "The step limit was reached. The font was not changed.",
+  "AGENT_STEP_LIMIT_READY": "The step limit was reached. Check the changes, then apply or discard them.",
+  "AGENT_STEP_OF": "Step {n} of {max}",
   "AGENT_FAILED": "The request did not finish.",
   "AGENT_STALE": "The font changed while Agent was working, so nothing was applied.",
   "AGENT_UNDO_BLOCKED": "There are newer changes. Use Undo to step back through them first.",

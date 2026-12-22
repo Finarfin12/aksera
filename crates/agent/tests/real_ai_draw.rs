@@ -130,12 +130,12 @@ fn real_ai_draws_s_with_the_weight_of_o() {
         fixture(),
         &req,
         &AtomicBool::new(false),
-        |system, user| {
+        |ask| {
             if budget == 0 {
                 return Err("Request budget of this test is used up.".into());
             }
             budget -= 1;
-            let answer = run_cli_prompt(&cli, &format!("{system}\n{user}"));
+            let answer = run_cli_prompt(&cli, &format!("{}\n{}", ask.system, ask.user));
             match &answer {
                 Ok((text, tokens)) => out.push_str(&format!("raw ({tokens} tokens): {text}\n")),
                 Err(e) => out.push_str(&format!("ERROR: {e}\n")),

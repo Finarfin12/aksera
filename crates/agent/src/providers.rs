@@ -60,6 +60,21 @@ pub struct CliPreset {
     /// Send the prompt through standard input instead of as the last argument.
     #[serde(default)]
     pub prompt_stdin: bool,
+    #[serde(default)]
+    pub image_input: CliImageInput,
+}
+
+/// How a CLI receives pictures.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CliImageInput {
+    /// The CLI gets text only.
+    #[default]
+    None,
+    /// Claude Code: one stream-json line on standard input, the answer in the `result` line.
+    ClaudeStream,
+    /// One temporary PNG per picture, each passed after this flag.
+    FileFlag(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -78,6 +93,7 @@ impl From<&CliPreset> for UserCli {
             version_args: c.version_args.clone(),
             prompt_args: c.prompt_args.clone(),
             prompt_stdin: c.prompt_stdin,
+            image_input: c.image_input.clone(),
         }
     }
 }
@@ -141,6 +157,8 @@ pub struct UserCli {
     /// Send the prompt through standard input instead of as the last argument.
     #[serde(default)]
     pub prompt_stdin: bool,
+    #[serde(default)]
+    pub image_input: CliImageInput,
 }
 
 /// The five in-app AI features that can be switched on or off one by one.
@@ -267,6 +285,14 @@ impl AiConfig {
                     });
                     if shipped && !saved.prompt_stdin && saved.command == preset.command {
                         *saved = preset.into();
+                    }
+                    // A setting that still equals the shipped command learns how that CLI
+                    // takes pictures. A command the user changed stays as it is.
+                    if saved.command == preset.command
+                        && saved.prompt_args == preset.prompt_args
+                        && saved.prompt_stdin == preset.prompt_stdin
+                    {
+                        saved.image_input = preset.image_input.clone();
                     }
                 }
                 None => self.clis.push(preset.into()),
@@ -977,6 +1003,151 @@ fn run_cli_prompt_with(
     Ok((text, est_tokens))
 }
 
+/// Temporary pictures for a CLI; the files are removed when this is dropped.
+#[derive(Default)]
+struct TempImages(Vec<PathBuf>);
+
+impl TempImages {
+    fn write(images: &[&str]) -> Result<Self, String> {
+        use base64::Engine as _;
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join("aksera-ai");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Temporary picture: {e}"))?;
+        let mut files = Self::default();
+        for image in images {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(image)
+                .map_err(|e| format!("Temporary picture: {e}"))?;
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let path = dir.join(format!(
+                "image-{}-{nanos:x}-{}.png",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(|e| format!("Temporary picture: {e}"))?;
+            // Listed before writing, so a partly written file is removed as well.
+            files.0.push(path);
+            file.write_all(&bytes).map_err(|e| format!("Temporary picture: {e}"))?;
+        }
+        Ok(files)
+    }
+}
+
+impl Drop for TempImages {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// `flag file` for every picture, before the `-` that stands for standard input.
+fn file_image_args(prompt_args: &[String], flag: &str, files: &[PathBuf]) -> Vec<String> {
+    let mut args = prompt_args.to_vec();
+    let at = args.iter().rposition(|a| a == "-").unwrap_or(args.len());
+    let pictures = files.iter().flat_map(|f| [flag.to_string(), f.to_string_lossy().into_owned()]);
+    args.splice(at..at, pictures);
+    args
+}
+
+fn claude_stream_args(prompt_args: &[String]) -> Vec<String> {
+    let mut args = prompt_args.to_vec();
+    args.extend(
+        ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from),
+    );
+    args
+}
+
+/// The one user message of a stream-json run.
+fn claude_stream_input(prompt: &str, images: &[&str]) -> String {
+    let mut content: Vec<Value> = images
+        .iter()
+        .map(|data| json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } }))
+        .collect();
+    content.push(json!({ "type": "text", "text": prompt }));
+    format!("{}\n", json!({ "type": "user", "message": { "role": "user", "content": content } }))
+}
+
+/// The answer in the last `result` line of a stream-json run.
+fn claude_stream_result(stdout: &str) -> Result<String, String> {
+    let result = stdout
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .find(|v| v["type"] == "result")
+        .ok_or("The answer has no result line.")?;
+    let text = result["result"].as_str().map(str::trim).unwrap_or("");
+    let failed = result["is_error"].as_bool().unwrap_or(false)
+        || result["subtype"].as_str().is_some_and(|s| s != "success");
+    if failed {
+        let reason = if text.is_empty() { result["subtype"].as_str().unwrap_or("error") } else { text };
+        return Err(reason.chars().take(300).collect());
+    }
+    if text.is_empty() {
+        return Err("The answer is empty.".into());
+    }
+    Ok(text.to_string())
+}
+
+/// A prompt with pictures. Without pictures, or for a CLI that takes none, this is
+/// the same run as `run_cli_prompt_cancellable`.
+pub fn run_cli_prompt_images(
+    cli: &UserCli,
+    prompt: &str,
+    images: &[&str],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(String, u64), String> {
+    run_cli_images_within(cli, prompt, images, CLI_PROMPT_TIMEOUT, Some(cancel))
+}
+
+fn run_cli_images_within(
+    cli: &UserCli,
+    prompt: &str,
+    images: &[&str],
+    timeout: Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(String, u64), String> {
+    if images.is_empty() || cli.image_input == CliImageInput::None {
+        return run_cli_prompt_with(cli, prompt, timeout, cancel);
+    }
+    let text = match &cli.image_input {
+        CliImageInput::ClaudeStream => {
+            let input = claude_stream_input(prompt, images);
+            let args = claude_stream_args(&cli.prompt_args);
+            let out = run_cli_cancellable(&cli.command, &args, Some(&input), timeout, cancel)?;
+            match claude_stream_result(&out.stdout) {
+                Ok(text) if out.success => text,
+                Ok(_) => return Err(format!("{}: {}", cli.name, out.reason())),
+                // A CLI that failed before answering explains itself on standard error.
+                Err(e) if out.success || out.stderr.trim().is_empty() => return Err(format!("{}: {e}", cli.name)),
+                Err(_) => return Err(format!("{}: {}", cli.name, out.reason())),
+            }
+        }
+        CliImageInput::FileFlag(flag) => {
+            let files = TempImages::write(images)?;
+            let mut args = file_image_args(&cli.prompt_args, flag, &files.0);
+            if !cli.prompt_stdin {
+                args.push(prompt.to_string());
+            }
+            let out = run_cli_cancellable(&cli.command, &args, cli.prompt_stdin.then_some(prompt), timeout, cancel)?;
+            let text = out.stdout.trim().to_string();
+            if !out.success || text.is_empty() {
+                return Err(format!("{}: {}", cli.name, out.reason()));
+            }
+            text
+        }
+        CliImageInput::None => unreachable!("handled above"),
+    };
+    let est_tokens = ((prompt.len() + text.len()) / 4).max(1) as u64;
+    Ok((text, est_tokens))
+}
+
 #[derive(Debug, Clone)]
 pub struct AiReply {
     pub text: String,
@@ -990,6 +1161,45 @@ pub fn send_byok_prompt(
     user_prompt: &str,
     image_png_base64: Option<&str>,
 ) -> Result<AiReply, ProviderError> {
+    send_byok_prompt_images(provider, api_key, system_prompt, user_prompt, image_png_base64.as_slice())
+}
+
+fn anthropic_content(user_prompt: &str, images: &[&str]) -> Vec<Value> {
+    let mut content: Vec<Value> = images
+        .iter()
+        .map(|img| json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": img } }))
+        .collect();
+    content.push(json!({ "type": "text", "text": user_prompt }));
+    content
+}
+
+fn openai_content(user_prompt: &str, images: &[&str]) -> Value {
+    if images.is_empty() {
+        return json!(user_prompt);
+    }
+    let mut content = vec![json!({ "type": "text", "text": user_prompt })];
+    content.extend(
+        images
+            .iter()
+            .map(|img| json!({ "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{img}") } })),
+    );
+    Value::Array(content)
+}
+
+fn gemini_parts(user_prompt: &str, images: &[&str]) -> Vec<Value> {
+    let mut parts = vec![json!({ "text": user_prompt })];
+    parts.extend(images.iter().map(|img| json!({ "inlineData": { "mimeType": "image/png", "data": img } })));
+    parts
+}
+
+/// `send_byok_prompt` with any number of PNG pictures.
+pub fn send_byok_prompt_images(
+    provider: &UserProvider,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    images: &[&str],
+) -> Result<AiReply, ProviderError> {
     let model = provider.selected_model.trim();
     if model.is_empty() {
         return Err(ProviderError {
@@ -1001,18 +1211,7 @@ pub fn send_byok_prompt(
     let agent = http_agent();
     match provider.api_format {
         ApiFormat::Anthropic => {
-            let mut content = Vec::new();
-            if let Some(img) = image_png_base64 {
-                content.push(json!({
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": "image/png",
-                        "data": img
-                    }
-                }));
-            }
-            content.push(json!({ "type": "text", "text": user_prompt }));
+            let content = anthropic_content(user_prompt, images);
             let body = json!({
                 "model": model,
                 "max_tokens": 1024,
@@ -1052,14 +1251,7 @@ pub fn send_byok_prompt(
             })
         }
         ApiFormat::OpenAi => {
-            let user_content = if let Some(img) = image_png_base64 {
-                json!([
-                    { "type": "text", "text": user_prompt },
-                    { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{img}") } }
-                ])
-            } else {
-                json!(user_prompt)
-            };
+            let user_content = openai_content(user_prompt, images);
             let body = json!({
                 "model": model,
                 "messages": [
@@ -1108,15 +1300,7 @@ pub fn send_byok_prompt(
             })
         }
         ApiFormat::Gemini => {
-            let mut parts = vec![json!({ "text": user_prompt })];
-            if let Some(img) = image_png_base64 {
-                parts.push(json!({
-                    "inlineData": {
-                        "mimeType": "image/png",
-                        "data": img
-                    }
-                }));
-            }
+            let parts = gemini_parts(user_prompt, images);
             let body = json!({
                 "systemInstruction": { "parts": [{ "text": system_prompt }] },
                 "contents": [{ "role": "user", "parts": parts }]
@@ -1470,6 +1654,7 @@ mod preset_file_tests {
                 version_args: vec![],
                 prompt_args: vec![],
                 prompt_stdin: true,
+                image_input: CliImageInput::None,
             }
         };
         let echo = script("echo.cmd", "findstr \"^\"");
@@ -1495,5 +1680,214 @@ mod preset_file_tests {
         assert!(found[0].available);
         assert_eq!(found[0].version.as_deref(), Some("1.2.3"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    /// A 1x1 PNG.
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAfbLI3wAAAABJRU5ErkJggg==";
+
+    fn preset(id: &str) -> UserCli {
+        let presets = PresetsFile::load_or_builtin(&[]);
+        UserCli::from(presets.clis.iter().find(|c| c.id == id).unwrap())
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("zztest aksera {name} {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A stand-in for a shipped CLI. It notes its arguments, then runs `body`.
+    #[cfg(windows)]
+    fn fake(dir: &Path, id: &str, body: &str) -> UserCli {
+        let path = dir.join(format!("{id}.cmd"));
+        std::fs::write(&path, format!("@echo off\r\n>\"%~dp0args.txt\" echo %*\r\n{body}\r\n")).unwrap();
+        UserCli { command: path.to_string_lossy().into_owned(), ..preset(id) }
+    }
+
+    fn noted_args(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("args.txt")).unwrap().trim().to_string()
+    }
+
+    fn noted_pictures(dir: &Path) -> Vec<PathBuf> {
+        noted_args(dir)
+            .split_whitespace()
+            .map(|a| a.trim_matches('"'))
+            .filter(|a| a.ends_with(".png"))
+            .map(PathBuf::from)
+            .collect()
+    }
+
+    #[test]
+    fn tb01_old_settings_load_and_an_edited_command_is_left_alone() {
+        let dir = temp("tb01");
+        // Settings as 0.9.1 saved them: no image_input.
+        std::fs::write(
+            dir.join("ai-providers.json"),
+            r#"{"clis":[
+                {"id":"claude","name":"Claude Code","command":"claude","version_args":["--version"],
+                 "prompt_args":["-p","--safe-mode","--tools","","--no-session-persistence"],"prompt_stdin":true},
+                {"id":"codex","name":"Mine","command":"codex","prompt_args":["exec","--custom","-"],"prompt_stdin":true},
+                {"id":"gemini","name":"Gemini CLI","command":"gemini","prompt_args":["-p"]},
+                {"id":"cli-1","name":"Own","command":"own","prompt_args":[]}]}"#,
+        )
+        .unwrap();
+        let cfg = AiConfig::load(Some(&dir), &PresetsFile::load_or_builtin(&[]));
+        let get = |id: &str| cfg.clis.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(get("claude").image_input, CliImageInput::ClaudeStream);
+        assert_eq!(get("codex").image_input, CliImageInput::None);
+        assert_eq!(get("codex").prompt_args, ["exec", "--custom", "-"]);
+        assert_eq!(get("codex").name, "Mine");
+        assert_eq!(get("gemini").image_input, CliImageInput::None);
+        assert_eq!(get("cli-1").image_input, CliImageInput::None);
+        assert_eq!(preset("codex").image_input, CliImageInput::FileFlag("-i".into()));
+        // The choice survives being saved and loaded.
+        let json = serde_json::to_string(&preset("codex")).unwrap();
+        assert_eq!(serde_json::from_str::<UserCli>(&json).unwrap(), preset("codex"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tb02_claude_gets_a_stream_and_text_only_steps_are_unchanged() {
+        let dir = temp("tb02");
+        std::fs::write(
+            dir.join("reply.jsonl"),
+            "{\"type\":\"system\"}\r\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"a triangle\"}\r\n",
+        )
+        .unwrap();
+        let cli = fake(&dir, "claude", "findstr \"^\" >\"%~dp0stdin.txt\"\r\ntype \"%~dp0reply.jsonl\"");
+        let flag = std::sync::atomic::AtomicBool::new(false);
+
+        let (text, _) = run_cli_prompt_images(&cli, "What is it?", &[PNG, PNG], &flag).unwrap();
+        assert_eq!(text, "a triangle");
+        let args = noted_args(&dir);
+        assert!(args.contains("--input-format stream-json --output-format stream-json --verbose"), "{args}");
+        assert!(args.contains("--safe-mode --tools \"\" --no-session-persistence"), "{args}");
+        let sent: Value = serde_json::from_str(std::fs::read_to_string(dir.join("stdin.txt")).unwrap().trim()).unwrap();
+        let content = sent["message"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 3);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[1]["source"]["data"], PNG);
+        assert_eq!(content[2]["text"], "What is it?");
+
+        // Without a picture: the arguments, the input and the reading of 0.9.1.
+        let (text, _) = run_cli_prompt_images(&cli, "plain words", &[], &flag).unwrap();
+        assert!(text.contains("\"result\":\"a triangle\""), "standard output is taken as it is");
+        assert!(!noted_args(&dir).contains("stream-json"));
+        assert_eq!(std::fs::read_to_string(dir.join("stdin.txt")).unwrap().trim(), "plain words");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tb03_codex_takes_each_picture_before_the_dash() {
+        let cli = preset("codex");
+        let files = [PathBuf::from("a.png"), PathBuf::from("b.png")];
+        let args = file_image_args(&cli.prompt_args, "-i", &files);
+        assert_eq!(
+            args,
+            ["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-i", "a.png", "-i", "b.png", "-"]
+        );
+        assert_eq!(file_image_args(&cli.prompt_args, "-i", &[]), cli.prompt_args);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tb04_temporary_pictures_are_removed_however_the_run_ends() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = temp("tb04");
+        let flag = AtomicBool::new(false);
+        let gone = |files: Vec<PathBuf>| {
+            assert_eq!(files.len(), 2, "{files:?}");
+            assert!(files.iter().all(|f| !f.exists()), "{files:?}");
+        };
+
+        // Success: the files exist while the program runs.
+        let ok = fake(&dir, "codex", "copy /b \"%~7\" \"%~dp0seen.png\" >nul\r\necho fine");
+        assert_eq!(run_cli_prompt_images(&ok, "x", &[PNG, PNG], &flag).unwrap().0, "fine");
+        assert!(std::fs::read(dir.join("seen.png")).unwrap().starts_with(b"\x89PNG"));
+        gone(noted_pictures(&dir));
+
+        let fails = fake(&dir, "codex", "echo no 1>&2\r\nexit /b 1");
+        assert!(run_cli_prompt_images(&fails, "x", &[PNG, PNG], &flag).unwrap_err().contains("no"));
+        gone(noted_pictures(&dir));
+
+        let hangs = fake(&dir, "codex", "ping -n 30 127.0.0.1 >nul");
+        let err = run_cli_images_within(&hangs, "x", &[PNG, PNG], Duration::from_secs(2), None).unwrap_err();
+        assert!(err.contains("did not answer"), "{err}");
+        gone(noted_pictures(&dir));
+
+        std::fs::remove_file(dir.join("args.txt")).unwrap();
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (raise, noted) = (stop.clone(), dir.join("args.txt"));
+        let waiter = std::thread::spawn(move || {
+            while !noted.exists() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            raise.store(true, Ordering::SeqCst);
+        });
+        let err = run_cli_prompt_images(&hangs, "x", &[PNG, PNG], &stop).unwrap_err();
+        waiter.join().unwrap();
+        assert!(err.contains("was stopped"), "{err}");
+        gone(noted_pictures(&dir));
+
+        // A picture that cannot be decoded leaves the earlier one removed too.
+        let first = TempImages::write(&[PNG]).unwrap().0.clone();
+        assert!(!first[0].exists());
+        assert!(TempImages::write(&[PNG, "not base64!"]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tb05_a_broken_stream_is_an_error_message() {
+        for bad in [
+            "",
+            "not json at all",
+            "{\"type\":\"result\"",
+            "{\"type\":\"assistant\"}",
+            "[1,2]\n\"result\"",
+            "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"\"}",
+            "{\"type\":\"result\",\"subtype\":\"success\"}",
+            "{\"type\":\"result\",\"subtype\":\"error_max_turns\"}",
+        ] {
+            assert!(!claude_stream_result(bad).unwrap_err().is_empty(), "{bad}");
+        }
+        let failed = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"please log in\"}";
+        assert_eq!(claude_stream_result(failed).unwrap_err(), "please log in");
+        let good = "noise\n{\"type\":\"result\",\"subtype\":\"success\",\"result\":\" ok \"}\n";
+        assert_eq!(claude_stream_result(good).unwrap(), "ok");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tb05_a_cli_that_fails_explains_itself() {
+        let dir = temp("tb05");
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        let cli = fake(&dir, "claude", "echo please log in first 1>&2\r\nexit /b 1");
+        let err = run_cli_prompt_images(&cli, "x", &[PNG], &flag).unwrap_err();
+        assert!(err.contains("please log in first"), "{err}");
+        let cli = fake(&dir, "claude", "echo nonsense");
+        assert!(run_cli_prompt_images(&cli, "x", &[PNG], &flag).unwrap_err().contains("no result line"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn byok_messages_carry_every_picture_and_keep_the_old_shape_for_none_and_one() {
+        assert_eq!(openai_content("u", &[]), json!("u"));
+        assert_eq!(anthropic_content("u", &[]), vec![json!({ "type": "text", "text": "u" })]);
+        assert_eq!(gemini_parts("u", &[]), vec![json!({ "text": "u" })]);
+        let a = anthropic_content("u", &["1", "2"]);
+        assert_eq!((a.len(), &a[0]["source"]["data"], &a[1]["source"]["data"], &a[2]["text"]), (3, &json!("1"), &json!("2"), &json!("u")));
+        let o = openai_content("u", &["1", "2"]);
+        assert_eq!(o[0]["text"], "u");
+        assert_eq!(o[2]["image_url"]["url"], "data:image/png;base64,2");
+        let g = gemini_parts("u", &["1", "2"]);
+        assert_eq!((g.len(), &g[2]["inlineData"]["data"]), (3, &json!("2")));
     }
 }

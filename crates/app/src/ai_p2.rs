@@ -14,7 +14,7 @@ use font_editor_agent::assistance::{
 use font_editor_agent::keyring_store;
 use font_editor_agent::providers::{run_cli_prompt, send_byok_prompt, AiEngineMode, AiFeature};
 use font_editor_core::release_package::{
-    build_package, render_text, AiWords, ReleaseFacts, ReleasePackage,
+    build_package, flags_for, render_text, AiWords, ReleaseFacts, ReleasePackage,
 };
 use font_editor_core::style_intent::{style_preview, StyleIntent, StyleKind, StyleRefusal};
 use font_editor_core::Glyph;
@@ -45,6 +45,8 @@ pub struct StyleDraft {
 #[derive(Clone, Debug)]
 pub struct ReleaseDraft {
     pub id: u64,
+    /// Language of the draft, so its text stays in one language.
+    pub en: bool,
     pub facts: ReleaseFacts,
     pub package: ReleasePackage,
     pub name: String,
@@ -74,6 +76,10 @@ pub struct P2State {
 
 fn t(en: bool, e: &str, i: &str) -> String {
     if en { e } else { i }.to_string()
+}
+
+fn glyphs_en(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "glyph" } else { "glyphs" })
 }
 
 pub fn refusal_text(en: bool, r: &StyleRefusal) -> String {
@@ -416,7 +422,7 @@ impl EditorApp {
             self.run_check_now();
         }
         let msg = if en {
-            format!("Style applied to {changed} glyph(s)")
+            format!("Style applied to {}", glyphs_en(changed))
         } else {
             format!("Gaya diterapkan ke {changed} glyph")
         };
@@ -460,7 +466,8 @@ impl EditorApp {
     pub fn p2_open_release(&mut self) {
         self.p2.next_id += 1;
         let facts = self.p2_release_facts();
-        let package = build_package(&facts, None);
+        let en = text::english();
+        let package = build_package(&facts, None, en);
         let save_path = if self.export.dest_dir.trim().is_empty() {
             String::new()
         } else {
@@ -481,6 +488,7 @@ impl EditorApp {
         };
         self.p2.release = Some(ReleaseDraft {
             id: self.p2.next_id,
+            en,
             fingerprint: facts_fingerprint(&facts),
             name: package.name.clone(),
             short_desc: package.short_desc.clone(),
@@ -515,7 +523,7 @@ impl EditorApp {
         p.short_desc = d.short_desc.trim().to_string();
         p.long_desc = d.long_desc.trim().to_string();
         p.specimen = d.specimen.trim().to_string();
-        render_text(&p, &d.facts)
+        render_text(&p, &d.facts, d.en)
     }
 
     pub fn p2_release_request(&mut self, ctx: &egui::Context) {
@@ -589,7 +597,7 @@ impl EditorApp {
                             long_desc: a.long,
                             specimen: a.specimen,
                         };
-                        let p = build_package(&d.facts, Some(&words));
+                        let p = build_package(&d.facts, Some(&words), d.en);
                         d.name = p.name.clone();
                         d.short_desc = p.short_desc.clone();
                         d.long_desc = p.long_desc.clone();
@@ -673,6 +681,7 @@ impl EditorApp {
         let facts = self.p2_release_facts();
         if let Some(d) = self.p2.release.as_mut() {
             d.fingerprint = facts_fingerprint(&facts);
+            d.package.flags = flags_for(&facts, d.en);
             d.facts = facts;
         }
         Ok(())
@@ -809,9 +818,12 @@ impl EditorApp {
         let mut sentence_edit = d.sentence.clone();
         let mut intensity = d.intensity;
         egui::Window::new(title)
+            .id(egui::Id::unique("p2-style"))
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
             .default_width(520.0)
             .show(ctx, |ui| {
                 if preferences::dialog_header(ui, title) {
@@ -830,8 +842,8 @@ impl EditorApp {
                 });
                 let scope_label = match d.scope {
                     0 => if en { "the active glyph" } else { "glyph aktif" }.to_string(),
-                    1 => if en { format!("{} open glyph(s)", d.names.len()) } else { format!("{} glyph terbuka", d.names.len()) },
-                    _ => if en { format!("all {} glyph(s)", d.names.len()) } else { format!("semua {} glyph", d.names.len()) },
+                    1 => if en { format!("{} open", glyphs_en(d.names.len())) } else { format!("{} glyph terbuka", d.names.len()) },
+                    _ => if en { format!("all {}", glyphs_en(d.names.len())) } else { format!("semua {} glyph", d.names.len()) },
                 };
                 ui.label(if en { format!("Scope: {scope_label}") } else { format!("Cakupan: {scope_label}") });
                 ui.add(
@@ -990,9 +1002,12 @@ impl EditorApp {
         let (mut close, mut ask, mut cancel, mut refresh) = (false, false, false, false);
         let (mut copy, mut save, mut apply_name, mut browse) = (false, false, false, false);
         egui::Window::new(title)
+            .id(egui::Id::unique("p2-release"))
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
             .default_width(560.0)
             .show(ctx, |ui| {
                 if preferences::dialog_header(ui, title) {
@@ -1009,17 +1024,17 @@ impl EditorApp {
                 } else {
                     "Paket teks dari metadata font ini sendiri. Tidak ada yang dipublikasikan. Hanya keluarga, gaya, jumlah glyph, dan karakter yang ada yang dikirim ke AI."
                 });
-                egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(fields_height(ctx.content_rect().height())).auto_shrink([false, true]).show(ui, |ui| {
                     ui.label(if en { "Name" } else { "Nama" });
                     ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY).char_limit(80));
                     ui.label(if en { "Short description" } else { "Deskripsi singkat" });
                     ui.add(egui::TextEdit::singleline(&mut d.short_desc).desired_width(f32::INFINITY).char_limit(160));
                     ui.label(if en { "Long description" } else { "Deskripsi panjang" });
                     ui.add(egui::TextEdit::multiline(&mut d.long_desc).desired_rows(4).desired_width(f32::INFINITY).char_limit(1200));
-                    ui.label(if en { "Specimen text (only available characters)" } else { "Teks contoh (hanya karakter yang ada)" });
+                    ui.label(if en { "Specimen text" } else { "Teks contoh" });
                     ui.add(egui::TextEdit::singleline(&mut d.specimen).desired_width(f32::INFINITY).char_limit(160));
                     ui.separator();
-                    ui.strong(if en { "License (read only)" } else { "Lisensi (hanya baca)" });
+                    ui.strong(if en { "License" } else { "Lisensi" });
                     ui.label(d.package.license.as_str());
                     if !d.package.flags.is_empty() {
                         ui.strong(if en { "Checks" } else { "Pemeriksaan" });
@@ -1058,9 +1073,9 @@ impl EditorApp {
                 });
                 ui.separator();
                 ui.small(if en {
-                    "Optional and deliberate: set the font's family name to the name above. This changes the font."
+                    "Set the font's family name to the name above. This changes the font."
                 } else {
-                    "Opsional dan disengaja: jadikan nama di atas sebagai nama keluarga font. Ini mengubah font."
+                    "Jadikan nama di atas sebagai nama keluarga font. Ini mengubah font."
                 });
                 ui.horizontal(|ui| {
                     ui.checkbox(
@@ -1163,6 +1178,11 @@ impl EditorApp {
             self.p2_close_release();
         }
     }
+}
+
+/// Height of the scrolling fields, so the buttons below stay inside a small window.
+pub(crate) fn fields_height(window: f32) -> f32 {
+    (window - 440.0).clamp(120.0, 360.0)
 }
 
 fn fmt_amount(v: f64) -> String {

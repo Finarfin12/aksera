@@ -36,7 +36,37 @@ pub struct AiWords {
     pub specimen: Option<String>,
 }
 
-pub const NOT_DETERMINED: &str = "not determined";
+/// What a missing license, copyright or version reads as.
+pub fn not_determined(en: bool) -> &'static str {
+    if en {
+        "not determined"
+    } else {
+        "belum ditentukan"
+    }
+}
+
+fn pick(en: bool, e: &str, i: &str) -> String {
+    if en { e } else { i }.to_string()
+}
+
+/// "1 glyph", "2 glyphs". Indonesian has no plural form.
+fn count(en: bool, n: usize, one: &str, many: &str, id: &str) -> String {
+    let word = match (en, n) {
+        (false, _) => id,
+        (true, 1) => one,
+        (true, _) => many,
+    };
+    format!("{n} {word}")
+}
+
+fn glyphs(en: bool, n: usize) -> String {
+    count(en, n, "glyph", "glyphs", "glyph")
+}
+
+fn characters(en: bool, n: usize) -> String {
+    count(en, n, "character", "characters", "karakter")
+}
+
 const MAX_NAME: usize = 48;
 const MAX_SHORT: usize = 140;
 const MAX_LONG: usize = 1200;
@@ -109,79 +139,95 @@ pub fn default_specimen(available: &[char]) -> String {
     s
 }
 
-pub fn flags_for(f: &ReleaseFacts) -> Vec<String> {
+pub fn flags_for(f: &ReleaseFacts, en: bool) -> Vec<String> {
     let mut v = Vec::new();
+    let mut add = |e: &str, i: &str| v.push(pick(en, e, i));
     if f.family.trim().is_empty() {
-        v.push("Family name is missing.".to_string());
+        add("Family name is missing.", "Nama keluarga belum diisi.");
     }
     if f.style.trim().is_empty() {
-        v.push("Style name is missing.".to_string());
+        add("Style name is missing.", "Nama gaya belum diisi.");
     }
     if f.copyright.trim().is_empty() {
-        v.push("Copyright is missing.".to_string());
+        add("Copyright is missing.", "Hak cipta belum diisi.");
     }
     if f.version.trim().is_empty() {
-        v.push("Version is missing.".to_string());
+        add("Version is missing.", "Versi belum diisi.");
     }
     if f.license
         .as_deref()
         .map(|l| l.trim().is_empty())
         .unwrap_or(true)
     {
-        v.push("License: not determined. Add one before publishing.".to_string());
+        add(
+            "License: not determined. Add one before publishing.",
+            "Lisensi: belum ditentukan. Tambahkan sebelum dipublikasikan.",
+        );
     }
     if f.glyph_count == 0 || f.chars.is_empty() {
-        v.push("Too few characters to describe the font.".to_string());
+        add(
+            "Too few characters to describe the font.",
+            "Karakter terlalu sedikit untuk menjelaskan font ini.",
+        );
     }
     if f.family.trim().is_empty() || f.copyright.trim().is_empty() || f.chars.is_empty() {
-        v.push("Not enough metadata for a reliable package.".to_string());
+        add(
+            "Not enough metadata for a reliable package.",
+            "Metadata belum cukup untuk paket yang bisa diandalkan.",
+        );
     }
-    v.push("Check that the name is free to use; this tool cannot promise it is.".to_string());
+    add(
+        "Check that the name is free to use; this tool cannot promise it is.",
+        "Periksa apakah nama ini bebas dipakai; aplikasi ini tidak bisa menjaminnya.",
+    );
     v
 }
 
-fn local_long(f: &ReleaseFacts) -> String {
-    let mut s = format!(
-        "{} {} has {} glyphs covering {} characters.",
-        or_dash(&f.family),
-        or_dash(&f.style),
-        f.glyph_count,
-        f.chars.len()
-    );
+/// Family and style as one name, or nothing when both are missing.
+fn full_name(f: &ReleaseFacts) -> String {
+    single_line(&format!("{} {}", f.family, f.style))
+}
+
+fn local_long(f: &ReleaseFacts, en: bool) -> String {
+    // Without a family name a lone style ("Regular") is no name for the font.
+    let subject = if f.family.trim().is_empty() {
+        pick(en, "This font", "Font ini")
+    } else {
+        full_name(f)
+    };
+    let (g, c) = (glyphs(en, f.glyph_count), characters(en, f.chars.len()));
+    let mut s = if en {
+        format!("{subject} has {g} covering {c}.")
+    } else {
+        format!("{subject} punya {g} yang mencakup {c}.")
+    };
     if !f.version.trim().is_empty() {
-        s.push_str(&format!(" Version {}.", f.version.trim()));
+        s.push_str(&format!(
+            " {} {}.",
+            pick(en, "Version", "Versi"),
+            f.version.trim()
+        ));
     }
     s
 }
 
-fn or_dash(s: &str) -> &str {
-    if s.trim().is_empty() {
-        "(unnamed)"
-    } else {
-        s.trim()
-    }
-}
-
 /// The local package, with optional filtered AI words on top.
-pub fn build_package(f: &ReleaseFacts, ai: Option<&AiWords>) -> ReleasePackage {
-    let base_name = format!("{} {}", f.family.trim(), f.style.trim())
-        .trim()
-        .to_string();
+pub fn build_package(f: &ReleaseFacts, ai: Option<&AiWords>, en: bool) -> ReleasePackage {
     let mut p = ReleasePackage {
-        name: if base_name.is_empty() {
-            String::new()
-        } else {
-            base_name
-        },
-        short_desc: format!("{} glyphs, {} characters.", f.glyph_count, f.chars.len()),
-        long_desc: local_long(f),
+        name: full_name(f),
+        short_desc: format!(
+            "{}, {}.",
+            glyphs(en, f.glyph_count),
+            characters(en, f.chars.len())
+        ),
+        long_desc: local_long(f, en),
         specimen: default_specimen(&f.chars),
         license: f
             .license
             .clone()
             .filter(|l| !l.trim().is_empty())
-            .unwrap_or_else(|| NOT_DETERMINED.to_string()),
-        flags: flags_for(f),
+            .unwrap_or_else(|| not_determined(en).to_string()),
+        flags: flags_for(f, en),
     };
     if let Some(a) = ai {
         let take = |s: &Option<String>, max: usize| -> Option<String> {
@@ -212,31 +258,45 @@ pub fn build_package(f: &ReleaseFacts, ai: Option<&AiWords>) -> ReleasePackage {
 }
 
 /// UTF-8 text of the package, ready to copy or save.
-pub fn render_text(p: &ReleasePackage, f: &ReleaseFacts) -> String {
-    let mut s = String::new();
-    s.push_str(&format!("Name: {}\n", p.name));
-    s.push_str(&format!("Short description: {}\n\n", p.short_desc));
-    s.push_str(&format!("Description:\n{}\n\n", p.long_desc));
-    s.push_str(&format!("Specimen:\n{}\n\n", p.specimen));
-    s.push_str(&format!("License: {}\n", p.license));
-    s.push_str(&format!(
-        "Copyright: {}\n",
-        if f.copyright.trim().is_empty() {
-            NOT_DETERMINED
+pub fn render_text(p: &ReleasePackage, f: &ReleaseFacts, en: bool) -> String {
+    let known = |v: &str| -> String {
+        if v.trim().is_empty() {
+            not_determined(en).to_string()
         } else {
-            f.copyright.trim()
+            v.trim().to_string()
         }
+    };
+    let l = |e: &str, i: &str| pick(en, e, i);
+    let mut s = String::new();
+    s.push_str(&format!("{}: {}\n", l("Name", "Nama"), p.name));
+    s.push_str(&format!(
+        "{}: {}\n\n",
+        l("Short description", "Deskripsi singkat"),
+        p.short_desc
     ));
     s.push_str(&format!(
-        "Version: {}\n",
-        if f.version.trim().is_empty() {
-            NOT_DETERMINED
-        } else {
-            f.version.trim()
-        }
+        "{}:\n{}\n\n",
+        l("Description", "Deskripsi"),
+        p.long_desc
+    ));
+    s.push_str(&format!(
+        "{}:\n{}\n\n",
+        l("Specimen", "Teks contoh"),
+        p.specimen
+    ));
+    s.push_str(&format!("{}: {}\n", l("License", "Lisensi"), p.license));
+    s.push_str(&format!(
+        "{}: {}\n",
+        l("Copyright", "Hak cipta"),
+        known(&f.copyright)
+    ));
+    s.push_str(&format!(
+        "{}: {}\n",
+        l("Version", "Versi"),
+        known(&f.version)
     ));
     if !p.flags.is_empty() {
-        s.push_str("\nNotes:\n");
+        s.push_str(&format!("\n{}:\n", l("Notes", "Catatan")));
         for fl in &p.flags {
             s.push_str(&format!("- {fl}\n"));
         }
@@ -262,16 +322,16 @@ mod tests {
 
     #[test]
     fn t_f5a_unknown_license_is_not_determined() {
-        let p = build_package(&facts(), None);
-        assert_eq!(p.license, NOT_DETERMINED);
+        let p = build_package(&facts(), None, true);
+        assert_eq!(p.license, not_determined(true));
         assert!(p.flags.iter().any(|f| f.contains("not determined")));
-        assert!(render_text(&p, &facts()).contains("License: not determined"));
+        assert!(render_text(&p, &facts(), true).contains("License: not determined"));
     }
 
     #[test]
     fn t_f5a_missing_metadata_is_flagged() {
         let f = ReleaseFacts::default();
-        let p = build_package(&f, None);
+        let p = build_package(&f, None, true);
         assert!(p.flags.iter().any(|x| x.contains("Not enough metadata")));
         assert!(p.flags.iter().any(|x| x.contains("Family name")));
     }
@@ -284,7 +344,7 @@ mod tests {
             long_desc: Some("A clean sans  for\nsigns.".into()),
             specimen: Some("ABC xyz Zebra 012".into()),
         };
-        let p = build_package(&facts(), Some(&ai));
+        let p = build_package(&facts(), Some(&ai), true);
         assert_eq!(p.name, "Demo Regular");
         assert!(!p.short_desc.to_lowercase().contains("all languages"));
         assert_eq!(p.long_desc, "A clean sans for signs.");
@@ -297,7 +357,7 @@ mod tests {
 
     #[test]
     fn t_f5a_never_promises_free_name() {
-        let p = build_package(&facts(), None);
+        let p = build_package(&facts(), None, true);
         assert!(p.flags.iter().any(|x| x.contains("cannot promise")));
     }
 
@@ -305,9 +365,63 @@ mod tests {
     fn t_f5b_text_is_utf8_and_has_sections() {
         let mut f = facts();
         f.copyright = "© Dewi Çelik".into();
-        let t = render_text(&build_package(&f, None), &f);
+        let t = render_text(&build_package(&f, None, true), &f, true);
         assert!(t.contains("© Dewi Çelik"));
         assert!(String::from_utf8(t.clone().into_bytes()).is_ok());
         assert!(t.contains("Specimen:"));
+    }
+
+    #[test]
+    fn t_f5d_indonesian_package_has_no_english_text() {
+        let f = ReleaseFacts {
+            glyph_count: 62,
+            chars: ('a'..='z').collect(),
+            ..Default::default()
+        };
+        let p = build_package(&f, None, false);
+        assert_eq!(p.short_desc, "62 glyph, 26 karakter.");
+        assert_eq!(p.license, "belum ditentukan");
+        let txt = render_text(&p, &f, false);
+        for en in [
+            "not determined",
+            "missing",
+            "glyphs",
+            "characters",
+            "covering",
+            "Name:",
+            "License",
+            "Notes",
+            "Version",
+            "Check that",
+            "Not enough",
+            "unnamed",
+        ] {
+            assert!(!txt.contains(en), "{en:?} in {txt}");
+        }
+        // Same checks in both languages, only the words differ.
+        assert_eq!(p.flags.len(), build_package(&f, None, true).flags.len());
+        assert!(p.flags.iter().all(|x| !flags_for(&f, true).contains(x)));
+    }
+
+    #[test]
+    fn t_f5d_missing_names_never_read_unnamed() {
+        let mut f = ReleaseFacts {
+            glyph_count: 1,
+            chars: vec!['A'],
+            ..Default::default()
+        };
+        let p = build_package(&f, None, true);
+        assert_eq!(p.name, "");
+        assert_eq!(p.long_desc, "This font has 1 glyph covering 1 character.");
+        assert_eq!(p.short_desc, "1 glyph, 1 character.");
+        f.style = "Regular".into();
+        assert!(build_package(&f, None, false)
+            .long_desc
+            .starts_with("Font ini punya"));
+        f.family = "Demo".into();
+        f.style.clear();
+        assert!(build_package(&f, None, true)
+            .long_desc
+            .starts_with("Demo has"));
     }
 }

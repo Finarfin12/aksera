@@ -99,6 +99,7 @@ fn real_ai_checks_its_drawing_with_a_picture() {
     let folder = std::path::PathBuf::from(std::env::var_os("AKSERA_REAL_AI_OUT").expect("AKSERA_REAL_AI_OUT is required"));
     let cli = selected_cli();
     let req = TurnRequest {
+        references: Vec::new(),
         mode: AgentMode::Agent,
         prompt: "Redraw @A as a capital letter A with two slanted strokes and a crossbar, strokes about 80 units thick.".into(),
         history: Vec::new(),
@@ -131,10 +132,10 @@ fn real_ai_checks_its_drawing_with_a_picture() {
             let pictures: Vec<&str> = ask.images.iter().map(|s| s.png_base64.as_str()).collect();
             let answer = run_cli_prompt_images(&cli, &format!("{}\n{}", ask.system, ask.user), &pictures, &cancel);
             match &answer {
-                Ok((text, tokens)) => out.push_str(&format!("raw ({tokens} tokens, {} pictures): {text}\n", pictures.len())),
+                Ok((text, tokens, estimated)) => out.push_str(&format!("raw ({tokens} tokens, estimated {estimated}, {} pictures): {text}\n", pictures.len())),
                 Err(e) => out.push_str(&format!("ERROR: {e}\n")),
             }
-            answer
+            answer.map(|(text, tokens, _)| (text, tokens))
         },
         |step| {
             if step == Progress::Reviewing {

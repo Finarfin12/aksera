@@ -2,9 +2,10 @@
 //! Run by hand, sends at most 6 requests total:
 //! `AKSERA_REAL_AI_OUT=<file> cargo test -p font-editor-agent --test real_ai_agent -- --ignored --nocapture`
 use font_editor_agent::chat_agent::{
-    AgentMode, StagingFont, TurnOutcome, TurnRequest, TurnStatus, run_turn,
+    AgentMode, AskImage, StagingFont, TurnOutcome, TurnRequest, TurnStatus, run_turn,
 };
-use font_editor_agent::providers::{AiConfig, PresetsFile, UserCli, run_cli_prompt};
+use font_editor_agent::providers::{AiConfig, PresetsFile, UserCli, run_cli_prompt, run_cli_prompt_images};
+use font_editor_agent::render::{render_glyph_png, to_base64};
 use font_editor_agent::{CommandEntry, FontHost, FontMeta, GlyphEntry};
 use font_editor_core::{Glyph, KerningModel, rectangle};
 use serde_json::Value;
@@ -102,6 +103,7 @@ fn turn(
     out: &mut String,
 ) -> TurnOutcome {
     let req = TurnRequest {
+        references: Vec::new(),
         mode,
         prompt: prompt.into(),
         history: Vec::new(),
@@ -185,4 +187,60 @@ fn real_ai_agent_ask_then_spacing_fix() {
     change.apply(&mut font, "AI: Agent").expect("the plan applies to the fixture");
     let a = font.get_glyph("A").unwrap();
     assert_eq!(a.width, 390.0, "lsb 50 + outline 290 + rsb 50");
+}
+
+/// A reference picture reaches the model through a whole turn (0.10.0). At most 2 requests:
+/// `AKSERA_REAL_AI_CLI=codex cargo test -p font-editor-agent --test real_ai_agent reference -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn real_ai_agent_reads_a_reference_picture() {
+    let cli = selected_cli();
+    // A hand-made capital H. The font of this test holds only A and n, so only the picture tells.
+    let bar = |a: (f64, f64), b: (f64, f64)| rectangle(a.into(), b.into());
+    let sketch = Glyph {
+        contours: vec![
+            bar((100.0, 0.0), (220.0, 700.0)),
+            bar((480.0, 0.0), (600.0, 700.0)),
+            bar((220.0, 300.0), (480.0, 400.0)),
+        ],
+        width: 700.0,
+        ..Glyph::default()
+    };
+    let png = to_base64(&render_glyph_png(&sketch, 1000, 800.0, -200.0, 600).unwrap());
+    let req = TurnRequest {
+        references: vec![AskImage { label: "sketch.png".into(), png_base64: png }],
+        mode: AgentMode::Ask,
+        prompt: "Which capital letter is drawn in my reference picture? Answer with that one letter.".into(),
+        history: Vec::new(),
+        english: true,
+        pro: true,
+        ui_blocked: false,
+        tokens_used: 0,
+        token_limit: 0,
+        reads_images: true,
+        review: false,
+        skills: Vec::new(),
+    };
+    let mut requests = 0;
+    let outcome = run_turn(
+        fixture(),
+        &req,
+        &AtomicBool::new(false),
+        |ask| {
+            requests += 1;
+            if requests > 2 {
+                return Err("Request budget of this test is used up.".into());
+            }
+            let images: Vec<&str> = ask.images.iter().map(|i| i.png_base64.as_str()).collect();
+            let prompt = format!("{}\n{}", ask.system, ask.user);
+            let (text, tokens, estimated) =
+                run_cli_prompt_images(&cli, &prompt, &images, &AtomicBool::new(false))?;
+            println!("images={} tokens={tokens} estimated={estimated} raw={text}", images.len());
+            Ok((text, tokens))
+        },
+        |_| {},
+    );
+    println!("cli={} image_input={:?} reply={}", cli.id, cli.image_input, outcome.reply);
+    assert_eq!(outcome.status, TurnStatus::Done, "{}", outcome.reply);
+    assert!(outcome.reply.split(|c: char| !c.is_alphanumeric()).any(|w| w == "H"), "{}", outcome.reply);
 }

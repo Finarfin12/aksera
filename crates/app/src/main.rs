@@ -29,6 +29,7 @@ mod photo_ui;
 mod import_ui;
 mod updater;
 mod update_ui;
+mod agent_extras;
 mod agent_panel;
 mod agent_skills_ui;
 #[cfg(test)] mod tests;

@@ -168,6 +168,11 @@ impl Default for AiState {
     }
 }
 
+/// The session limit as shown; 0 means there is none.
+fn token_limit_text(limit: u64) -> String {
+    if limit == 0 { text::get("AI_TOKEN_UNLIMITED").to_string() } else { limit.to_string() }
+}
+
 fn current_hms() -> String {
     let secs = now_unix_secs() % 86400;
     let h = secs / 3600;
@@ -629,14 +634,19 @@ impl EditorApp {
             ui.label(text::get("AI_TOKEN_LIMIT"));
             let mut lim = self.ai.config.session_token_limit;
             if ui
-                .add(egui::DragValue::new(&mut lim).range(0..=10_000_000).speed(500))
+                .add(
+                    egui::DragValue::new(&mut lim)
+                        .range(0..=10_000_000)
+                        .speed(500)
+                        .custom_formatter(|n, _| token_limit_text(n as u64)),
+                )
                 .changed()
             {
                 self.ai.config.session_token_limit = lim;
                 self.ai_save_config();
             }
             ui.small(format!(
-                "({}: {})",
+                "{}: {}",
                 text::get("AI_TOKENS_USED"),
                 self.ai.tokens_used_session
             ));
@@ -1101,7 +1111,7 @@ impl EditorApp {
                     "{}: {} / {}",
                     text::get("AI_TOKENS_USED"),
                     self.ai.tokens_used_session,
-                    self.ai.config.session_token_limit
+                    token_limit_text(self.ai.config.session_token_limit)
                 ));
                 ui.separator();
                 if self.ai.activity_log.is_empty() {

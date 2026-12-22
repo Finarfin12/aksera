@@ -53,6 +53,7 @@ pub(crate) enum BgTaskResult {
     CritiqueReady(Result<(String, Vec<SpacingSuggestion>, u64), String>),
     ExplainReady(Result<(String, u64), String>),
     AssistReady { draft_id: u64, kind: crate::ai_drafts::DraftKind, result: Result<(String, u64), String> },
+    P2Ready { draft_id: u64, release: bool, result: Result<(String, u64), String> },
 }
 
 pub struct AiState {
@@ -494,6 +495,14 @@ impl EditorApp {
                 }
                 BgTaskResult::AssistReady { draft_id, kind, result } => {
                     self.assist_receive(draft_id, kind, result);
+                    keep = false;
+                }
+                BgTaskResult::P2Ready { draft_id, release, result } => {
+                    if release {
+                        self.p2_release_receive(draft_id, result);
+                    } else {
+                        self.p2_style_receive(draft_id, result);
+                    }
                     keep = false;
                 }
                 BgTaskResult::ExplainReady(res) => {
@@ -989,6 +998,8 @@ impl EditorApp {
             (AiFeature::PhotoGuess, "AI_FEAT_PHOTO_NAME", "AI_FEAT_PHOTO_DESC", "AI_FEAT_PHOTO_USE"),
             (AiFeature::Consistency, "AI_FEAT_CONSIST_NAME", "AI_FEAT_CONSIST_DESC", "AI_FEAT_CONSIST_USE"),
             (AiFeature::Kerning, "AI_FEAT_KERN_NAME", "AI_FEAT_KERN_DESC", "AI_FEAT_KERN_USE"),
+            (AiFeature::StyleSentence, "AI_FEAT_STYLE_NAME", "AI_FEAT_STYLE_DESC", "AI_FEAT_STYLE_USE"),
+            (AiFeature::ReleasePackage, "AI_FEAT_RELEASE_NAME", "AI_FEAT_RELEASE_DESC", "AI_FEAT_RELEASE_USE"),
         ] {
             ui.add_space(4.0);
             let mut on = self.ai.config.features.is_on(f);

@@ -2773,3 +2773,343 @@ mod p1_assist {
         app.document.save_project(std::path::Path::new(&out)).unwrap();
     }
 }
+
+// ---------------------------------------------------------------------------
+// P2: safe drafts for the style sentence (F4) and the release package (F5).
+// ---------------------------------------------------------------------------
+mod p2_assist {
+    use super::*;
+    use font_editor_agent::providers::*;
+    use font_editor_core::style_intent::{StyleIntent, StyleKind, style_preview};
+    use font_editor_core::{Glyph, rectangle};
+
+    fn boxg(x0: f64, y0: f64, x1: f64, y1: f64, w: f64) -> Glyph {
+        Glyph {
+            contours: vec![rectangle((x0, y0).into(), (x1, y1).into())],
+            width: w,
+            ..Default::default()
+        }
+    }
+
+    fn app_fx() -> EditorApp {
+        let mut app = EditorApp::default();
+        for (ch, g) in [
+            ('H', boxg(60.0, 0.0, 440.0, 700.0, 500.0)),
+            ('I', boxg(60.0, 0.0, 160.0, 700.0, 220.0)),
+        ] {
+            let n = app.document.ensure_char(ch);
+            app.document.set_model(&n, &g).unwrap();
+            app.stage.tabs.push(n);
+        }
+        app
+    }
+
+    fn ready_cli(app: &mut EditorApp) {
+        app.ai.config = AiConfig::from_presets(&PresetsFile::load_or_builtin(&[]));
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.cli_checked = true;
+        let id = app
+            .ai
+            .config
+            .active_cli()
+            .map(|c| c.id.clone())
+            .expect("a CLI preset");
+        app.ai.cli_detections = vec![CliDetection {
+            id: id.clone(),
+            name: id.clone(),
+            command: id,
+            available: true,
+            version: None,
+        }];
+    }
+
+    fn fps(app: &EditorApp) -> Vec<(String, u64)> {
+        let mut names = app.document.names();
+        names.sort();
+        names
+            .into_iter()
+            .filter_map(|n| {
+                app.get_named_glyph_model(&n)
+                    .map(|m| (n, crate::spacing::glyph_fingerprint(&m)))
+            })
+            .collect()
+    }
+
+    fn ask_style(app: &mut EditorApp, answer: &str) {
+        ready_cli(app);
+        app.p2_open_style(1);
+        app.p2.style.as_mut().unwrap().sentence = "a bit bolder".into();
+        app.p2.mock_answer = Some(Ok(answer.to_string()));
+        let ctx = egui::Context::default();
+        app.p2_style_request(&ctx);
+        app.poll_ai_background(&ctx);
+    }
+
+    #[test]
+    fn t_f4a_sentence_becomes_a_draft_and_changes_nothing() {
+        let mut app = app_fx();
+        let before = fps(&app);
+        ask_style(
+            &mut app,
+            r#"{"effect":"bolden","amount":30,"explanation":"heavier"}"#,
+        );
+        let d = app.p2.style.as_ref().unwrap();
+        assert!(!d.ai_running);
+        assert_eq!(d.intent.map(|i| i.kind), Some(StyleKind::Bolden));
+        assert_eq!(before, fps(&app), "interpreting must not touch the font");
+        assert!(
+            app.stage.project_past.is_empty(),
+            "no undo step before Apply"
+        );
+    }
+
+    #[test]
+    fn t_f4a_amount_out_of_range_is_clamped_and_flagged() {
+        let mut app = app_fx();
+        ask_style(&mut app, r#"{"effect":"slant","amount":999}"#);
+        let d = app.p2.style.as_ref().unwrap();
+        let i = d.intent.unwrap();
+        assert!(i.amount <= 30.0);
+        assert!(d.clamped);
+    }
+
+    #[test]
+    fn t_f4a_unsupported_or_unknown_effect_is_refused_in_words() {
+        for ans in [
+            r#"{"effect":"unsupported","amount":0,"explanation":"cannot do handwriting"}"#,
+            r#"{"effect":"melt","amount":10}"#,
+            r#"{"effect":"bolden"}"#,
+        ] {
+            let mut app = app_fx();
+            let before = fps(&app);
+            ask_style(&mut app, ans);
+            let d = app.p2.style.as_ref().unwrap();
+            assert!(d.intent.is_none(), "{ans}");
+            assert!(d.refusal.is_some(), "{ans}");
+            assert_eq!(before, fps(&app));
+            assert!(app.p2_style_apply().is_err());
+            assert!(app.stage.project_past.is_empty());
+        }
+    }
+
+    #[test]
+    fn t_f4b_intensity_is_not_cumulative_and_matches_the_engine() {
+        let mut app = app_fx();
+        ask_style(&mut app, r#"{"effect":"bolden","amount":40}"#);
+        let intent = StyleIntent::clamped(StyleKind::Bolden, 40.0).unwrap().0;
+        let mut seen = Vec::new();
+        for pct in [100.0, 50.0, 100.0, 25.0, 100.0] {
+            app.p2.style.as_mut().unwrap().intensity = pct;
+            let all = crate::ai_p2::style_compute_all(app.p2.style.as_ref().unwrap()).unwrap();
+            if pct == 100.0 {
+                seen.push(all.clone());
+            }
+            let orig = &app.p2.style.as_ref().unwrap().originals;
+            for ((n, g), (_, o)) in all.iter().zip(orig.iter()) {
+                assert_eq!(*g, style_preview(o, &intent, pct / 100.0).unwrap(), "{n}");
+            }
+        }
+        assert!(
+            seen.windows(2).all(|w| w[0] == w[1]),
+            "moving the slider back and forth is stable"
+        );
+    }
+
+    #[test]
+    fn t_f4c_apply_is_all_or_nothing_with_one_undo() {
+        let mut app = app_fx();
+        ask_style(&mut app, r#"{"effect":"bolden","amount":30}"#);
+        let before = fps(&app);
+        let n = app.p2_style_apply().unwrap();
+        assert_eq!(n, 2);
+        assert_ne!(before, fps(&app));
+        assert_eq!(app.stage.project_past.len(), 1, "exactly one undo step");
+        assert!(app.p2.style.is_none());
+        app.undo();
+        assert_eq!(before, fps(&app), "one undo restores everything");
+    }
+
+    #[test]
+    fn t_f4c_an_effect_that_breaks_one_glyph_changes_none() {
+        let mut app = app_fx();
+        // A glyph with no outline cannot be styled, so the whole batch must fail.
+        let n = app.document.ensure_char('E');
+        app.document
+            .set_model(
+                &n,
+                &Glyph {
+                    width: 400.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        app.stage.tabs.push(n);
+        ask_style(&mut app, r#"{"effect":"bolden","amount":30}"#);
+        let before = fps(&app);
+        let err = app.p2_style_apply().unwrap_err();
+        assert!(!err.is_empty());
+        assert_eq!(before, fps(&app));
+        assert!(app.stage.project_past.is_empty());
+    }
+
+    #[test]
+    fn t_f4c_stale_draft_and_pro_effect_and_zero_intensity_are_rejected() {
+        let mut app = app_fx();
+        ask_style(&mut app, r#"{"effect":"bolden","amount":30}"#);
+        // Zero intensity.
+        app.p2.style.as_mut().unwrap().intensity = 0.0;
+        assert!(app.p2_style_apply().is_err());
+        app.p2.style.as_mut().unwrap().intensity = 100.0;
+        // The user edits a glyph after the draft was made.
+        let n = app.document.find_char('H').unwrap();
+        let g = boxg(80.0, 0.0, 420.0, 700.0, 500.0);
+        app.document.set_model(&n, &g).unwrap();
+        app.set_named_glyph_model(&n, g);
+        assert!(app.p2_style_stale());
+        let before = fps(&app);
+        assert!(app.p2_style_apply().is_err());
+        assert_eq!(before, fps(&app));
+        assert!(app.stage.project_past.is_empty());
+        // Pro effect without Pro.
+        let mut app = app_fx();
+        app.stage.settings.pro = false;
+        ask_style(&mut app, r#"{"effect":"outline","amount":20}"#);
+        assert!(app.p2.style.as_ref().unwrap().intent.is_some());
+        let before = fps(&app);
+        assert!(app.p2_style_apply().is_err());
+        assert_eq!(before, fps(&app));
+    }
+
+    #[test]
+    fn t_x4_unusable_style_answers_change_nothing() {
+        for bad in ["", "not json", "{}", &"x".repeat(70_000)] {
+            let mut app = app_fx();
+            let before = fps(&app);
+            ask_style(&mut app, bad);
+            let d = app.p2.style.as_ref().unwrap();
+            assert!(!d.ai_running);
+            assert!(d.intent.is_none());
+            assert!(!d.ai_error.is_empty() || d.refusal.is_some());
+            assert_eq!(before, fps(&app));
+            assert!(!app.ai.assist_busy);
+        }
+    }
+
+    #[test]
+    fn t_x2_cancel_drops_a_late_style_answer() {
+        let mut app = app_fx();
+        ready_cli(&mut app);
+        app.p2_open_style(1);
+        app.p2.style.as_mut().unwrap().sentence = "bolder".into();
+        app.p2.mock_answer = Some(Ok(r#"{"effect":"bolden","amount":30}"#.into()));
+        let ctx = egui::Context::default();
+        app.p2_style_request(&ctx);
+        assert!(app.ai.assist_busy);
+        app.p2_cancel_ai();
+        assert!(!app.ai.assist_busy);
+        app.poll_ai_background(&ctx);
+        assert!(app.p2.style.as_ref().unwrap().intent.is_none());
+    }
+
+    #[test]
+    fn t_x5_style_request_leaves_when_ai_is_off_and_sends_only_the_sentence() {
+        let mut app = app_fx();
+        app.p2_open_style(1);
+        app.p2.style.as_mut().unwrap().sentence = "bolder".into();
+        let ctx = egui::Context::default();
+        app.p2_style_request(&ctx);
+        assert!(
+            !app.ai.assist_busy,
+            "nothing is sent without a configured AI"
+        );
+        assert!(!app.p2.style.as_ref().unwrap().ai_error.is_empty());
+        let prompt = font_editor_agent::assistance::style_prompt(true, "bolder");
+        assert!(!prompt.contains("contours") && !prompt.contains(".ufo"));
+    }
+
+    fn ask_release(app: &mut EditorApp, answer: &str) {
+        ready_cli(app);
+        app.p2_open_release();
+        app.p2.mock_answer = Some(Ok(answer.to_string()));
+        let ctx = egui::Context::default();
+        app.p2_release_request(&ctx);
+        app.poll_ai_background(&ctx);
+    }
+
+    #[test]
+    fn t_f5a_unknown_license_is_never_guessed_and_forbidden_claims_are_dropped() {
+        let mut app = app_fx();
+        ask_release(
+            &mut app,
+            r#"{"name":"Sunrise","short":"A trademark-free font for all languages","long":"Clean sans for headlines.","specimen":"HI QQQ 日本"}"#,
+        );
+        let d = app.p2.release.as_ref().unwrap();
+        assert!(!d.ai_running);
+        assert!(
+            d.package.license.contains("not determined"),
+            "{}",
+            d.package.license
+        );
+        assert!(!d.short_desc.to_lowercase().contains("trademark-free"));
+        assert!(!d.short_desc.to_lowercase().contains("all languages"));
+        assert!(
+            !d.specimen.contains('日'),
+            "specimen limited to real characters: {}",
+            d.specimen
+        );
+        let txt = app.p2_release_text();
+        assert!(txt.contains("not determined"));
+    }
+
+    #[test]
+    fn t_f5b_text_is_saved_as_utf8_and_never_overwrites_without_consent() {
+        let mut app = app_fx();
+        app.p2_open_release();
+        let dir = std::env::temp_dir().join(format!("aksera-ai-test-p2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pkg.txt");
+        app.p2.release.as_mut().unwrap().save_path = file.to_string_lossy().into_owned();
+        app.p2_release_save();
+        let bytes = std::fs::read(&file).unwrap();
+        assert!(std::str::from_utf8(&bytes).is_ok());
+        assert!(!bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "no BOM");
+        std::fs::write(&file, b"keep me").unwrap();
+        app.p2_release_save();
+        assert!(app.p2.release.as_ref().unwrap().notice_err);
+        assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
+        app.p2.release.as_mut().unwrap().overwrite_ok = true;
+        app.p2_release_save();
+        assert_ne!(std::fs::read(&file).unwrap(), b"keep me");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn t_f5c_building_the_package_never_changes_the_font_and_name_needs_a_deliberate_apply() {
+        let mut app = app_fx();
+        let fam_before = app.document.font.font_info.family_name.clone();
+        ask_release(
+            &mut app,
+            r#"{"name":"Sunrise Sans","short":"Clean","long":"Fine."}"#,
+        );
+        assert_eq!(fam_before, app.document.font.font_info.family_name);
+        assert!(app.stage.project_past.is_empty());
+        app.p2_release_apply_name().unwrap();
+        assert_eq!(
+            app.document.font.font_info.family_name.as_deref(),
+            Some("Sunrise Sans")
+        );
+    }
+
+    #[test]
+    fn t_x4_unusable_release_answers_leave_the_draft_editable() {
+        for bad in ["", "nope", "{}"] {
+            let mut app = app_fx();
+            ask_release(&mut app, bad);
+            let d = app.p2.release.as_ref().unwrap();
+            assert!(!d.ai_running);
+            assert!(!d.ai_error.is_empty(), "{bad:?}");
+            assert!(!app.ai.assist_busy);
+        }
+    }
+}

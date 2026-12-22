@@ -24,7 +24,7 @@ fn limitation_label(s: &str) -> &'static str {
 }
 
 /// Draws glyph outlines in a box. `layers` = (glyph, x offset in font units, color).
-fn draw_outlines(
+pub(crate) fn draw_outlines(
     ui: &mut egui::Ui,
     size: egui::Vec2,
     upm: f64,

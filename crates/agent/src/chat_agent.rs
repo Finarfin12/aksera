@@ -342,7 +342,9 @@ set_group {"group": str, "glyph": str, "add": bool}
 run_checks {"glyphs"?: [str], "codes"?: ["C1".."C9"], "cursor"?: int}
 fix_findings {"ids": [str]} or {"glyphs": [str], "codes"?: [str]}
 transform_glyphs {"glyphs": [str], "effect": str, "value"?: num}
-create_glyph {"name": str, "unicode"?: str, "width"?: num}"#;
+create_glyph {"name": str, "unicode"?: str, "width"?: num}
+set_glyph_contours {"name": str, "contours": [{"nodes": [{"x": num, "y": num, "incoming"?: {"x": num, "y": num}, "outgoing"?: {"x": num, "y": num}, "smooth"?: bool}]}], "width"?: num, "match"?: str}
+Drawing: font units, y grows upward, baseline 0. incoming and outgoing are absolute cubic Bezier handle positions; leave them out for straight sides. Put points at the extremes of curves. The last node joins the first. A stroke is one closed outline around its ink, never a centre line, and holes are separate contours."#;
 
 /// The fixed instructions of a turn.
 pub fn system_prompt(mode: AgentMode, english: bool) -> String {

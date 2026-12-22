@@ -4,7 +4,7 @@
 use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{
-    AgentMode, ApplyError, StagedChange, StagingFont, TurnOutcome, TurnRequest, TurnStatus, run_turn,
+    AgentMode, ApplyError, StagedChange, StagingFont, Progress, ToolStep, TurnOutcome, TurnRequest, TurnStatus, run_turn,
 };
 use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates,
@@ -39,7 +39,7 @@ pub(crate) enum ChangeState {
 pub(crate) struct Message {
     pub user: bool,
     pub text: String,
-    pub work: Vec<String>,
+    pub work: Vec<ToolStep>,
     pub flagged: Vec<String>,
     pub score: Option<(u32, u32)>,
     pub duration_ms: u64,
@@ -72,7 +72,7 @@ pub(crate) struct Chats {
 }
 
 enum Event {
-    Progress(String),
+    Progress(Progress),
     Done(Box<TurnOutcome>),
 }
 
@@ -81,7 +81,7 @@ struct Running {
     cancel: Arc<AtomicBool>,
     project: String,
     chat: usize,
-    progress: String,
+    progress: Option<Progress>,
 }
 
 /// A change waiting for Apply.
@@ -133,13 +133,46 @@ impl Default for AgentState {
     }
 }
 
+/// One tool call in the current app language.
+fn step_line(step: &ToolStep) -> String {
+    crate::ai_ui::localized_tool_action_summary(&step.tool, &step.args, text::english())
+}
+
 fn count_text(key: &str, n: usize) -> String {
-    text::get(key).replace("{n}", &n.to_string())
+    let key = if n == 1 { format!("{key}_ONE") } else { key.to_string() };
+    text::get(&key).replace("{n}", &n.to_string())
 }
 
 impl EditorApp {
     pub(crate) fn toggle_agent(&mut self) {
         self.agent.open = !self.agent.open;
+    }
+
+    /// Sample chat for window screenshots with a throwaway profile. No AI is called.
+    #[cfg(any(debug_assertions, feature = "qa"))]
+    pub(crate) fn agent_seed_demo(&mut self, input: &str) {
+        let english = text::english();
+        self.stage.welcome = false;
+        self.stage.recovery = false;
+        self.agent.open = true;
+        self.agent.mode = AgentMode::Agent;
+        self.agent_new_chat();
+        let mut reply = Message::new(false, if english { "Sample reply: sidebearings of A set to 50 units." } else { "Contoh balasan: jarak sisi A diatur ke 50 unit." });
+        reply.work = vec![
+            ToolStep { tool: "get_spacing".into(), args: serde_json::json!({ "glyphs": ["A"] }) },
+            ToolStep { tool: "set_spacing".into(), args: serde_json::json!({ "items": [{ "glyph": "A", "left": 50, "right": 50 }] }) },
+        ];
+        reply.flagged = vec![if english { "Sample item that needs attention" } else { "Contoh hal yang perlu perhatian" }.into()];
+        reply.score = Some((86, 92));
+        reply.duration_ms = 4200;
+        reply.tokens = 512;
+        reply.changed = vec!["A".into()];
+        reply.state = ChangeState::Applied;
+        let ask = Message::new(true, if english { "Tidy the spacing of @A" } else { "Rapikan spasi @A" });
+        if let Some(chat) = self.agent.chats.get_mut(&self.path).and_then(|c| c.list.get_mut(c.current)) {
+            chat.extend([ask, reply]);
+        }
+        self.agent.input = input.into();
     }
 
     #[cfg(test)]
@@ -270,13 +303,13 @@ impl EditorApp {
         let repaint = ctx.clone();
         std::thread::spawn(move || {
             let outcome = run_turn(source, &req, &stop, &mut ask, |step| {
-                let _ = tx.send(Event::Progress(step.to_string()));
+                let _ = tx.send(Event::Progress(step));
                 repaint.request_repaint();
             });
             let _ = tx.send(Event::Done(Box::new(outcome)));
             repaint.request_repaint();
         });
-        self.agent.running = Some(Running { rx, cancel, project, chat, progress: String::new() });
+        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None });
     }
 
     /// Stop at once. The copy the worker edits is thrown away, so the font stays as it was.
@@ -314,7 +347,7 @@ impl EditorApp {
         if let Some(run) = self.agent.running.as_mut() {
             loop {
                 match run.rx.try_recv() {
-                    Ok(Event::Progress(step)) => run.progress = step,
+                    Ok(Event::Progress(step)) => run.progress = Some(step),
                     Ok(Event::Done(out)) => {
                         outcome = Some(*out);
                         break;
@@ -330,13 +363,11 @@ impl EditorApp {
                 }
             }
         }
-        if lost {
-            if let Some(run) = self.agent.running.take() {
-                if let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
+        if lost
+            && let Some(run) = self.agent.running.take()
+                && let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
                     chat.push(Message::new(false, text::get("AGENT_FAILED")));
                 }
-            }
-        }
         let Some(out) = outcome else {
             return;
         };
@@ -420,11 +451,10 @@ impl EditorApp {
     }
 
     pub(crate) fn agent_discard(&mut self) {
-        if let Some(p) = self.agent.pending.take() {
-            if let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
+        if let Some(p) = self.agent.pending.take()
+            && let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
                 m.state = ChangeState::Discarded;
             }
-        }
     }
 
     /// Take the whole turn back, but only while it is still the last change.
@@ -458,11 +488,10 @@ impl EditorApp {
         let Some(first) = names.iter().find(|n| all.contains(n)) else {
             return;
         };
-        if let Some(ch) = self.document.char_of(first) {
-            if let Some(category) = (0..5).find(|&i| font_editor_core::western_latin(i).contains(&ch)) {
+        if let Some(ch) = self.document.char_of(first)
+            && let Some(category) = (0..5).find(|&i| font_editor_core::western_latin(i).contains(&ch)) {
                 self.category = category;
             }
-        }
         self.open_glyph(first.clone());
     }
 
@@ -508,12 +537,12 @@ impl EditorApp {
                 label(&settings.response, "AGENT_SETTINGS");
                 let skills = ui.menu_button("/", |ui| {
                     for skill in &SKILLS {
-                        let name = format!("{}  {}", skill.slash, if text::english() { skill.title_en } else { skill.title_id });
+                        let name = format!("{}  {}", skill.slash(text::english()), if text::english() { skill.title_en } else { skill.title_id });
                         let hint = if text::english() { skill.summary_en } else { skill.summary_id };
                         let allowed = skill.allowed_modes.contains(&self.agent.mode);
                         if ui.add_enabled(allowed, egui::Button::new(name)).on_hover_text(hint).clicked() {
                             let rest = font_editor_agent::skills::split_skill(&self.agent.input).1.to_string();
-                            self.agent.input = format!("{} {rest}", skill.slash);
+                            self.agent.input = format!("{} {rest}", skill.slash(text::english()));
                             ui.close();
                         }
                     }
@@ -573,8 +602,14 @@ impl EditorApp {
                         ui.spinner();
                         ui.label(text::get("AGENT_WORKING"));
                     });
-                    if !run.progress.is_empty() {
-                        ui.weak(&run.progress);
+                    match &run.progress {
+                        Some(Progress::Thought(thought)) => {
+                            ui.weak(thought);
+                        }
+                        Some(Progress::Tool(step)) => {
+                            ui.weak(step_line(step));
+                        }
+                        None => {}
                     }
                 }
             });
@@ -636,7 +671,8 @@ impl EditorApp {
                 .into_iter()
                 .map(|s| {
                     let title = if text::english() { s.title_en } else { s.title_id };
-                    (s.slash.to_string(), format!("{}  {title}", s.slash))
+                    let slash = s.slash(text::english());
+                    (slash.to_string(), format!("{slash}  {title}"))
                 })
                 .collect(),
             _ => Vec::new(),
@@ -656,11 +692,10 @@ impl EditorApp {
         if focused {
             // The panel shortcut also works while typing here.
             let toggle = commands::command("toggle_agent");
-            if let Some((modifiers, key)) = preferences::parse_shortcut(&self.shortcut(toggle)) {
-                if ui.input_mut(|i| i.consume_key(modifiers, key)) {
+            if let Some((modifiers, key)) = preferences::parse_shortcut(&self.shortcut(toggle))
+                && ui.input_mut(|i| i.consume_key(modifiers, key)) {
                     self.agent.open = false;
                 }
-            }
             ui.input_mut(|i| {
                 // egui ignores an extra Shift when matching, and Shift+Enter is a new line.
                 if i.modifiers.shift {
@@ -757,8 +792,8 @@ impl EditorApp {
                     }
                 }
             });
-            if self.ai.config.mode == AiEngineMode::Byok {
-                if let Some(p) = self.ai.config.active_provider() {
+            if self.ai.config.mode == AiEngineMode::Byok
+                && let Some(p) = self.ai.config.active_provider() {
                     egui::ComboBox::from_id_salt("agent-model").selected_text(&p.selected_model).show_ui(ui, |ui| {
                         for m in self.ai.models_cache.models_for(&p.id) {
                             if ui.selectable_label(m.id == p.selected_model, &m.display_name).clicked() {
@@ -767,7 +802,6 @@ impl EditorApp {
                         }
                     });
                 }
-            }
         });
         if let Some(model) = model {
             if let Some(p) = self.ai.config.active_provider_mut() {
@@ -805,7 +839,7 @@ fn agent_reply(ui: &mut egui::Ui, m: &Message) {
     if !m.work.is_empty() {
         egui::CollapsingHeader::new(text::get("AGENT_WORK")).default_open(true).show(ui, |ui| {
             for line in &m.work {
-                ui.small(line);
+                ui.small(step_line(line));
             }
         });
     }
@@ -1099,6 +1133,69 @@ mod tests {
         }
         let second = prompts.try_iter().nth(1).unwrap();
         assert!(second.contains("Earlier request: first question\nEarlier reply: first answer"), "{second}");
+    }
+
+    #[test]
+    fn every_agent_tool_has_a_label_in_both_languages() {
+        for tool in font_editor_agent::A1_TOOLS {
+            let key = crate::ai_ui::tool_label_key(tool.name).unwrap_or_else(|| panic!("no label: {}", tool.name));
+            for english in [true, false] {
+                assert_ne!(text::in_language(key, english), "?", "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn work_lines_follow_the_app_language() {
+        let step = |tool: &str, args: serde_json::Value| ToolStep { tool: tool.into(), args };
+        let one = step("set_spacing", serde_json::json!({ "items": [{}] }));
+        let two = step("set_spacing", serde_json::json!({ "items": [{}, {}] }));
+        let style = step("transform_glyphs", serde_json::json!({ "effect": "slant", "glyphs": ["A"] }));
+        let checks = step("run_checks", serde_json::json!({}));
+        text::set_english(true);
+        assert_eq!(step_line(&one), "Set spacing (1 glyph)");
+        assert_eq!(step_line(&two), "Set spacing (2 glyphs)");
+        assert_eq!(step_line(&style), "Transform glyph style (Slant, 1 glyph)");
+        assert_eq!(step_line(&checks), "Run glyph checks");
+        text::set_english(false);
+        assert_eq!(step_line(&one), "Atur spasi (1 glyph)");
+        assert_eq!(step_line(&two), "Atur spasi (2 glyph)");
+        assert_eq!(step_line(&style), "Ubah gaya glyph (Miringkan, 1 glyph)");
+        assert_eq!(step_line(&checks), "Periksa glyph");
+        text::set_english(true);
+    }
+
+    #[test]
+    fn counts_use_the_singular_only_for_one() {
+        text::set_english(true);
+        for (key, one, many) in [
+            ("AGENT_CHANGED", "Changed 1 glyph", "Changed 2 glyphs"),
+            ("AGENT_WILL_CHANGE", "Ready to change 1 glyph", "Ready to change 2 glyphs"),
+            ("AGENT_TOKENS", "1 token", "2 tokens"),
+        ] {
+            assert_eq!(count_text(key, 1), one);
+            assert_eq!(count_text(key, 2), many);
+        }
+        text::set_english(false);
+        assert_eq!(count_text("AGENT_CHANGED", 1), "1 glyph diubah");
+        assert_eq!(count_text("AGENT_CHANGED", 2), "2 glyph diubah");
+        text::set_english(true);
+    }
+
+    #[test]
+    fn ta09_skill_names_follow_the_app_language() {
+        let mut app = app();
+        app.agent.input = "/".into();
+        for english in [true, false] {
+            text::set_english(english);
+            let shown: Vec<String> = app.agent_suggestions().into_iter().map(|s| s.0).collect();
+            assert!(!shown.is_empty());
+            for skill in SKILLS.iter() {
+                assert!(!shown.contains(&skill.slash(!english).to_string()), "{shown:?}");
+            }
+            assert!(shown.contains(&SKILLS[0].slash(english).to_string()), "{shown:?}");
+        }
+        text::set_english(true);
     }
 
     #[test]

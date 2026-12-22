@@ -262,12 +262,27 @@ pub enum TurnStatus {
     Failed(String),
 }
 
+/// A tool call that ran. The app words it in its own language.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolStep {
+    pub tool: String,
+    pub args: Value,
+}
+
+/// What a running turn reports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Progress {
+    /// Written by the model, in the language it was asked to use.
+    Thought(String),
+    Tool(ToolStep),
+}
+
 pub struct TurnOutcome {
     pub status: TurnStatus,
     pub reply: String,
     pub flagged: Vec<String>,
-    /// One line per tool call, in order.
-    pub work: Vec<String>,
+    /// Each tool call that ran, in order.
+    pub work: Vec<ToolStep>,
     pub changed_glyphs: Vec<String>,
     pub check_before: u32,
     pub check_after: u32,
@@ -398,7 +413,7 @@ fn user_prompt(req: &TurnRequest, font: &StagingFont, log: &[String], system_len
         head += &format!("Earlier request: {}\nEarlier reply: {}\n", clip(asked, 500), clip(answered, 800));
     }
     if let Some(skill) = skill {
-        head += &format!("Skill {}: {}\n", skill.slash, skill.prompt_template);
+        head += &format!("Skill {}: {}\n", skill.slash_en, skill.prompt_template);
     }
     head += &format!("Request: {}\n", clip(rest, 4000));
     let budget = CONTEXT_LIMIT.saturating_sub(system_len + head.len() + 64);
@@ -425,7 +440,7 @@ pub fn run_turn(
     req: &TurnRequest,
     cancel: &AtomicBool,
     mut ask: impl FnMut(&str, &str) -> Result<(String, u64), String>,
-    mut progress: impl FnMut(&str),
+    mut progress: impl FnMut(Progress),
 ) -> TurnOutcome {
     let started = Instant::now();
     let mut font = source.clone();
@@ -447,7 +462,11 @@ pub fn run_turn(
         }
         let used = req.tokens_used.saturating_add(tokens);
         if req.token_limit > 0 && used >= req.token_limit {
-            status = TurnStatus::Failed(format!("Session token limit ({}) reached.", req.token_limit));
+            status = TurnStatus::Failed(if req.english {
+                format!("Session token limit ({}) reached.", req.token_limit)
+            } else {
+                format!("Batas token sesi ({}) tercapai.", req.token_limit)
+            });
             break;
         }
         let answer = ask(&system, &user_prompt(req, &font, &log, system.len()));
@@ -468,7 +487,8 @@ pub fn run_turn(
             Err(e) => {
                 bad_answers += 1;
                 if bad_answers > 1 {
-                    status = TurnStatus::Failed(e);
+                    let message = if req.english { "The answer could not be read." } else { "Jawaban tidak dapat dibaca." };
+                    status = TurnStatus::Failed(message.into());
                     break;
                 }
                 log.push(format!("Your last answer was not usable: {e} Send one JSON object only.\n"));
@@ -483,7 +503,7 @@ pub fn run_turn(
             break;
         }
         if !step.thought_summary.is_empty() {
-            progress(&step.thought_summary);
+            progress(Progress::Thought(step.thought_summary.clone()));
         }
         for (index, (name, args)) in step.tool_calls.into_iter().enumerate() {
             if cancelled() {
@@ -506,7 +526,7 @@ pub fn run_turn(
                     tokens_used: req.tokens_used.saturating_add(tokens),
                     token_limit: 0,
                 };
-                execute_tool(&mut font, &policy, &name, args).map_err(|e| e.message)
+                execute_tool(&mut font, &policy, &name, args.clone()).map_err(|e| e.message)
             };
             match outcome {
                 Ok(mut done) => {
@@ -514,8 +534,9 @@ pub fn run_turn(
                     let body = done.result.to_string();
                     let cut = if body.len() > RESULT_LIMIT { " (truncated)" } else { "" };
                     log.push(format!("{name}: {}{cut}\n", clip(&body, RESULT_LIMIT)));
-                    work.push(done.summary.clone());
-                    progress(&done.summary);
+                    let ran = ToolStep { tool: name.clone(), args };
+                    progress(Progress::Tool(ran.clone()));
+                    work.push(ran);
                 }
                 Err(e) => log.push(format!("{name} failed: {}\n", clip(&e, 500))),
             }
@@ -541,7 +562,7 @@ pub fn run_turn(
         check_after,
         duration_ms: started.elapsed().as_millis() as u64,
         tokens,
-        change: dirty.then(|| StagedChange { before: source, after: font }),
+        change: dirty.then_some(StagedChange { before: source, after: font }),
     }
 }
 

@@ -117,7 +117,7 @@ fn real_ai_draws_s_with_the_weight_of_o() {
     let mut budget = TOTAL_REQUESTS;
     let req = TurnRequest {
         mode: AgentMode::Agent,
-        prompt: "/buat-glif buat huruf @S mengikuti ketebalan @O".into(),
+        prompt: "/buat-glyph buat huruf @S mengikuti ketebalan @O".into(),
         history: Vec::new(),
         english: false,
         pro: true,

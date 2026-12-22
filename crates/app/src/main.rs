@@ -622,6 +622,7 @@ fn main()->eframe::Result {
     eframe::run_native(text::TITLE(),options,Box::new(|cc|{
         let dark=cc.egui_ctx.global_style().visuals.dark_mode;
         let mut app=EditorApp::default();app.dark=dark;app.stage_init();app.export_init();app.apply_preferences(&cc.egui_ctx);
+        #[cfg(any(debug_assertions,feature="qa"))]{let args:Vec<String>=std::env::args().collect();if args.iter().any(|a|a=="--zztest-data"){if let Some(a)=args.windows(2).find(|a|a[0]=="--zztest-agent"){app.agent_seed_demo(if a[1]=="slash"{"/"}else{""});}}}
         let mut fonts=egui::FontDefinitions::default();
         egui_phosphor::add_to_fonts(&mut fonts,egui_phosphor::Variant::Regular);
         if let Some(bytes)=app.system_guide.font_bytes() {

@@ -25,9 +25,11 @@ pub struct Preferences {
     pub grid: bool, pub metrics: bool, pub guides: bool, pub grid_step: f64,
     pub guide_font: String, pub overshoot: f64, pub point_size: f32, pub handle_size: f32,
     pub auto_check_update: bool,
+    /// The Agent looks at a picture of what it changed.
+    pub agent_review: bool,
     pub shortcuts: BTreeMap<String,String>,
 }
-impl Default for Preferences {fn default()->Self {Self {startup_mode:2,reopen:false,ui_size:100,coordinates:true,autosave:false,interval:1,backups:3,grid:true,metrics:true,guides:true,grid_step:25.,guide_font:"segoeui.ttf".into(),overshoot:1.5,point_size:4.,handle_size:3.,auto_check_update:false,shortcuts:BTreeMap::new()}}}
+impl Default for Preferences {fn default()->Self {Self {startup_mode:2,reopen:false,ui_size:100,coordinates:true,autosave:false,interval:1,backups:3,grid:true,metrics:true,guides:true,grid_step:25.,guide_font:"segoeui.ttf".into(),overshoot:1.5,point_size:4.,handle_size:3.,auto_check_update:false,agent_review:true,shortcuts:BTreeMap::new()}}}
 impl Preferences {pub fn normalize(&mut self) {
     self.startup_mode=self.startup_mode.min(2); if ![90,100,110,125].contains(&self.ui_size){self.ui_size=100;}
     if ![1,2,5,10].contains(&self.interval){self.interval=1;} self.backups=self.backups.min(10);

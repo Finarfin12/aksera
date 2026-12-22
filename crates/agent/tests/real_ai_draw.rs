@@ -124,6 +124,8 @@ fn real_ai_draws_s_with_the_weight_of_o() {
         ui_blocked: false,
         tokens_used: 0,
         token_limit: 0,
+        reads_images: false,
+        review: false,
     };
     let mut out = format!("cli={}\nprompt={}\n", cli.id, req.prompt);
     let outcome = run_turn(

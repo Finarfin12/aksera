@@ -728,5 +728,12 @@
   "AGENT_TOKENS": "{n} token",
   "AGENT_TOKENS_ONE": "{n} token",
   "AGENT_STATE_UNDONE": "Perubahan dibatalkan.",
-  "AGENT_STATE_DISCARDED": "Perubahan tidak diterapkan."
+  "AGENT_STATE_DISCARDED": "Perubahan tidak diterapkan.",
+  "AGENT_REVIEW": "Periksa hasil dengan gambar",
+  "AGENT_REVIEWING": "Memeriksa gambar hasil",
+  "AGENT_REVIEW_KEPT": "Gambar hasil sudah diperiksa.",
+  "AGENT_REVIEW_ROLLED_BACK": "Perbaikan setelah pemeriksaan menurunkan skor, jadi hasil sebelumnya yang dipakai.",
+  "AGENT_REVIEW_NO_IMAGES": "Gambar hasil tidak diperiksa: AI ini tidak membaca gambar.",
+  "AGENT_REVIEW_TOKEN_LIMIT": "Gambar hasil tidak diperiksa: batas token sesi sudah tercapai.",
+  "AGENT_REVIEW_FAILED": "Pemeriksaan gambar tidak selesai. Hasil sebelum diperiksa yang dipakai."
 }

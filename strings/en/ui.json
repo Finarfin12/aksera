@@ -728,5 +728,12 @@
   "AGENT_TOKENS": "{n} tokens",
   "AGENT_TOKENS_ONE": "{n} token",
   "AGENT_STATE_UNDONE": "Changes undone.",
-  "AGENT_STATE_DISCARDED": "Changes not applied."
+  "AGENT_STATE_DISCARDED": "Changes not applied.",
+  "AGENT_REVIEW": "Check results with a picture",
+  "AGENT_REVIEWING": "Checking the result picture",
+  "AGENT_REVIEW_KEPT": "The result picture was checked.",
+  "AGENT_REVIEW_ROLLED_BACK": "The fix after the check lowered the score, so the earlier result is used.",
+  "AGENT_REVIEW_NO_IMAGES": "The result picture was not checked: this AI does not read pictures.",
+  "AGENT_REVIEW_TOKEN_LIMIT": "The result picture was not checked: the session token limit is reached.",
+  "AGENT_REVIEW_FAILED": "The picture check did not finish. The result from before it is used."
 }

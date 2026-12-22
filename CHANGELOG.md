@@ -3,8 +3,11 @@
 - **Longer Agent turns (`crates/agent/src/chat_agent.rs`):** up to 24 steps in **Agent** and 8 in **Ask**. The last two steps ask the model to tidy up and answer. Three identical calls in a row with the same result stop the turn.
 - **Work at the step limit is kept (`chat_agent.rs`, `crates/app/src/agent_panel.rs`):** it is offered with **Apply** and **Discard**, also in **Automatic**. **Stop** and errors still leave no change.
 - **Step counter (`crates/app/src/agent_panel.rs`):** the panel shows "Step 5 of 24" while a turn runs.
-- **Picture input for AI engines (`crates/agent/src/providers.rs`, `ai-provider-presets.json`):** groundwork for later steps of 0.10.0; no screen sends pictures yet. API providers accept several pictures. The Claude Code preset takes them as stream input and the Codex preset as temporary PNG files that are removed after the run. Saved settings that still match the shipped command learn this; edited commands and Gemini CLI stay text only.
-- **Tests:** TB-01 to TB-08, plus the ignored real-AI test `crates/agent/tests/real_ai_image.rs`.
+- **Picture input for AI engines (`crates/agent/src/providers.rs`, `ai-provider-presets.json`):** used by the Agent's picture check. API providers accept several pictures. The Claude Code preset takes them as stream input and the Codex preset as temporary PNG files that are removed after the run. Saved settings that still match the shipped command learn this; edited commands and Gemini CLI stay text only.
+- **Picture check of Agent work (`crates/agent/src/review.rs`, `chat_agent.rs`):** after a finished turn that changed a shape, width or kerning, a before and after sheet (up to 6 glyphs, 1,200 px wide, at most 1 MB) is sent to the same AI for one pass of up to 6 steps. **The pictures of the changed glyphs go to the chosen AI provider.** The pass keeps its changes only when the font check score does not drop; a lower score, an error or the step limit restores the result from before the check. **Stop** cancels the whole turn, and a turn stays one Undo step.
+- **Panel (`crates/app/src/agent_panel.rs`, `preferences.rs`):** the switch **Check the result with a picture** (on from the start, saved), a progress line while the picture is checked, a note when the AI cannot read pictures, and the outcome in the work summary.
+- **Longer Anthropic answers for the Agent (`providers.rs`):** the Agent's API requests to Anthropic may answer with up to 4,096 tokens instead of 1,024. Other requests are unchanged.
+- **Tests:** TB-01 to TB-15, plus the ignored real-AI tests `crates/agent/tests/real_ai_image.rs` and `real_ai_review.rs`.
 
 # 0.9.1, 2026-12-22
 

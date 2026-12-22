@@ -1161,7 +1161,7 @@ pub fn send_byok_prompt(
     user_prompt: &str,
     image_png_base64: Option<&str>,
 ) -> Result<AiReply, ProviderError> {
-    send_byok_prompt_images(provider, api_key, system_prompt, user_prompt, image_png_base64.as_slice())
+    send_byok(provider, api_key, system_prompt, user_prompt, image_png_base64.as_slice(), 1024)
 }
 
 fn anthropic_content(user_prompt: &str, images: &[&str]) -> Vec<Value> {
@@ -1192,13 +1192,25 @@ fn gemini_parts(user_prompt: &str, images: &[&str]) -> Vec<Value> {
     parts
 }
 
-/// `send_byok_prompt` with any number of PNG pictures.
+/// `send_byok_prompt` with any number of PNG pictures, for the Agent. Its answers carry
+/// tool calls with whole outlines, so they get more room on Anthropic.
 pub fn send_byok_prompt_images(
     provider: &UserProvider,
     api_key: &str,
     system_prompt: &str,
     user_prompt: &str,
     images: &[&str],
+) -> Result<AiReply, ProviderError> {
+    send_byok(provider, api_key, system_prompt, user_prompt, images, 4096)
+}
+
+fn send_byok(
+    provider: &UserProvider,
+    api_key: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    images: &[&str],
+    anthropic_max_tokens: u32,
 ) -> Result<AiReply, ProviderError> {
     let model = provider.selected_model.trim();
     if model.is_empty() {
@@ -1214,7 +1226,7 @@ pub fn send_byok_prompt_images(
             let content = anthropic_content(user_prompt, images);
             let body = json!({
                 "model": model,
-                "max_tokens": 1024,
+                "max_tokens": anthropic_max_tokens,
                 "system": system_prompt,
                 "messages": [{ "role": "user", "content": content }]
             });

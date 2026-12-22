@@ -251,7 +251,10 @@ pub struct AiConfig {
     pub mode: AiEngineMode,
     pub active_provider_id: String,
     pub active_cli_id: String,
+    /// Tokens one session may spend; 0 is no limit.
     pub session_token_limit: u64,
+    /// Which one-time changes this saved setting has had; an older file has none.
+    pub settings_version: u32,
     pub providers: Vec<UserProvider>,
     pub clis: Vec<UserCli>,
     pub features: AiFeatures,
@@ -266,10 +269,22 @@ impl AiConfig {
         if let Ok(bytes) = std::fs::read(&path) {
             if let Ok(mut cfg) = serde_json::from_slice::<Self>(&bytes) {
                 cfg.merge_cli_presets(presets);
+                cfg.upgrade_settings();
                 return cfg;
             }
         }
         Self::from_presets(presets)
+    }
+
+    /// Version 1: the shipped session limit of 50,000 became no limit. It runs once, so
+    /// 50,000 typed later stays.
+    fn upgrade_settings(&mut self) {
+        if self.settings_version < 1 {
+            if self.session_token_limit == 50_000 {
+                self.session_token_limit = 0;
+            }
+            self.settings_version = 1;
+        }
     }
 
     /// Adds presets the saved config does not have yet and replaces arguments that are still
@@ -321,7 +336,8 @@ impl AiConfig {
             mode: AiEngineMode::Off,
             active_provider_id: String::new(),
             active_cli_id: presets.clis.first().map(|c| c.id.clone()).unwrap_or_default(),
-            session_token_limit: 50_000,
+            session_token_limit: 0,
+            settings_version: 1,
             providers: Vec::new(),
             clis: presets.clis.iter().map(UserCli::from).collect(),
             features: AiFeatures::default(),
@@ -990,17 +1006,119 @@ fn run_cli_prompt_with(
     timeout: Duration,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<(String, u64), String> {
-    let mut args = cli.prompt_args.clone();
-    if !cli.prompt_stdin {
-        args.push(prompt.to_string());
+    run_cli_counted(cli, prompt, &[], timeout, cancel).map(|(text, tokens, _)| (text, tokens))
+}
+
+/// Characters over four, for an AI that reports no token numbers.
+fn estimated_tokens(prompt: &str, text: &str) -> u64 {
+    ((prompt.len() + text.len()) / 4).max(1) as u64
+}
+
+fn is_codex(cli: &UserCli) -> bool {
+    Path::new(&cli.command)
+        .file_stem()
+        .is_some_and(|name| name.eq_ignore_ascii_case("codex"))
+        && cli.prompt_args.iter().any(|a| a == "exec")
+}
+
+/// The answer and token numbers in the lines of `codex exec --json`. Cached input is part of
+/// `input_tokens` and reasoning is part of `output_tokens`, so neither is added again.
+/// `None` when the output is not in that form.
+fn codex_events(stdout: &str) -> Option<(Result<String, String>, Option<u64>)> {
+    let (mut text, mut failure, mut tokens, mut seen) = (None, None, None::<u64>, false);
+    for event in stdout.lines().filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok()) {
+        match event["type"].as_str().unwrap_or("") {
+            "item.completed" if event["item"]["type"] == "agent_message" => {
+                text = event["item"]["text"].as_str().map(|t| t.trim().to_string());
+            }
+            "turn.completed" => {
+                let usage = &event["usage"];
+                if let (Some(input), Some(output)) =
+                    (usage["input_tokens"].as_u64(), usage["output_tokens"].as_u64())
+                {
+                    tokens = Some(tokens.unwrap_or(0) + input + output);
+                }
+            }
+            "turn.failed" => failure = event["error"]["message"].as_str().map(str::to_string),
+            "error" => failure = event["message"].as_str().map(str::to_string),
+            "thread.started" | "turn.started" => {}
+            _ => continue,
+        }
+        seen = true;
     }
-    let out = run_cli_cancellable(&cli.command, &args, cli.prompt_stdin.then_some(prompt), timeout, cancel)?;
-    let text = out.stdout.trim().to_string();
-    if !out.success || text.is_empty() {
+    if !seen {
+        return None;
+    }
+    let answer = match text.filter(|t| !t.is_empty()) {
+        Some(text) => Ok(text),
+        None => Err(failure.unwrap_or_else(|| "The answer is empty.".into()).chars().take(300).collect()),
+    };
+    Some((answer, tokens))
+}
+
+/// One CLI run, with or without pictures: the answer, its tokens, and whether those
+/// tokens are an estimate. Claude Code and Codex are asked for structured output,
+/// which carries their own numbers.
+fn run_cli_counted(
+    cli: &UserCli,
+    prompt: &str,
+    images: &[&str],
+    timeout: Duration,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<(String, u64, bool), String> {
+    let images: &[&str] = if cli.image_input == CliImageInput::None { &[] } else { images };
+    let stream = cli.image_input == CliImageInput::ClaudeStream;
+    let codex = is_codex(cli);
+    let files = match &cli.image_input {
+        CliImageInput::FileFlag(_) if !images.is_empty() => TempImages::write(images)?,
+        _ => TempImages::default(),
+    };
+    let mut args = match &cli.image_input {
+        CliImageInput::FileFlag(flag) => file_image_args(&cli.prompt_args, flag, &files.0),
+        _ => cli.prompt_args.clone(),
+    };
+    if codex && !args.iter().any(|a| a == "--json") {
+        // After `exec`, so it is read as an option of that command.
+        let at = args.iter().position(|a| a == "exec").map_or(0, |i| i + 1);
+        args.insert(at, "--json".to_string());
+    }
+    let input = if stream {
+        args = claude_stream_args(&args);
+        Some(claude_stream_input(prompt, images))
+    } else {
+        if !cli.prompt_stdin {
+            args.push(prompt.to_string());
+        }
+        cli.prompt_stdin.then(|| prompt.to_string())
+    };
+    let out = run_cli_cancellable(&cli.command, &args, input.as_deref(), timeout, cancel)?;
+    let plain = out.stdout.trim();
+    let answer = |text: String, tokens: Option<u64>| {
+        let estimated = tokens.is_none();
+        let tokens = tokens.unwrap_or_else(|| estimated_tokens(prompt, &text));
+        Ok((text, tokens, estimated))
+    };
+    if stream {
+        match claude_stream_result(&out.stdout) {
+            Ok((text, tokens)) if out.success => return answer(text, tokens),
+            Ok(_) => return Err(format!("{}: {}", cli.name, out.reason())),
+            // A command that answers in plain words is still usable, without numbers.
+            Err(e) if e == NO_RESULT_LINE && images.is_empty() && out.success && !plain.is_empty() => {}
+            // A CLI that failed before answering explains itself on standard error.
+            Err(e) if out.success || out.stderr.trim().is_empty() => return Err(format!("{}: {e}", cli.name)),
+            Err(_) => return Err(format!("{}: {}", cli.name, out.reason())),
+        }
+    } else if codex && let Some((result, tokens)) = codex_events(&out.stdout) {
+        return match result {
+            Ok(text) if out.success => answer(text, tokens),
+            Ok(_) => Err(format!("{}: {}", cli.name, out.reason())),
+            Err(e) => Err(format!("{}: {e}", cli.name)),
+        };
+    }
+    if !out.success || plain.is_empty() {
         return Err(format!("{}: {}", cli.name, out.reason()));
     }
-    let est_tokens = ((prompt.len() + text.len()) / 4).max(1) as u64;
-    Ok((text, est_tokens))
+    answer(plain.to_string(), None)
 }
 
 /// Temporary pictures for a CLI; the files are removed when this is dropped.
@@ -1074,14 +1192,17 @@ fn claude_stream_input(prompt: &str, images: &[&str]) -> String {
     format!("{}\n", json!({ "type": "user", "message": { "role": "user", "content": content } }))
 }
 
-/// The answer in the last `result` line of a stream-json run.
-fn claude_stream_result(stdout: &str) -> Result<String, String> {
+const NO_RESULT_LINE: &str = "The answer has no result line.";
+
+/// The answer in the last `result` line of a stream-json run, with the tokens of its
+/// `usage`: input, both cache counts and output.
+fn claude_stream_result(stdout: &str) -> Result<(String, Option<u64>), String> {
     let result = stdout
         .lines()
         .rev()
         .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
         .find(|v| v["type"] == "result")
-        .ok_or("The answer has no result line.")?;
+        .ok_or(NO_RESULT_LINE)?;
     let text = result["result"].as_str().map(str::trim).unwrap_or("");
     let failed = result["is_error"].as_bool().unwrap_or(false)
         || result["subtype"].as_str().is_some_and(|s| s != "success");
@@ -1092,66 +1213,33 @@ fn claude_stream_result(stdout: &str) -> Result<String, String> {
     if text.is_empty() {
         return Err("The answer is empty.".into());
     }
-    Ok(text.to_string())
+    let usage = &result["usage"];
+    let tokens = usage["input_tokens"].as_u64().zip(usage["output_tokens"].as_u64()).map(|(input, output)| {
+        input
+            + output
+            + usage["cache_creation_input_tokens"].as_u64().unwrap_or(0)
+            + usage["cache_read_input_tokens"].as_u64().unwrap_or(0)
+    });
+    Ok((text.to_string(), tokens))
 }
 
-/// A prompt with pictures. Without pictures, or for a CLI that takes none, this is
-/// the same run as `run_cli_prompt_cancellable`.
+/// A prompt with pictures; a CLI that takes none is run without them. Returns the
+/// answer, its tokens, and whether the tokens are an estimate.
 pub fn run_cli_prompt_images(
     cli: &UserCli,
     prompt: &str,
     images: &[&str],
     cancel: &std::sync::atomic::AtomicBool,
-) -> Result<(String, u64), String> {
-    run_cli_images_within(cli, prompt, images, CLI_PROMPT_TIMEOUT, Some(cancel))
-}
-
-fn run_cli_images_within(
-    cli: &UserCli,
-    prompt: &str,
-    images: &[&str],
-    timeout: Duration,
-    cancel: Option<&std::sync::atomic::AtomicBool>,
-) -> Result<(String, u64), String> {
-    if images.is_empty() || cli.image_input == CliImageInput::None {
-        return run_cli_prompt_with(cli, prompt, timeout, cancel);
-    }
-    let text = match &cli.image_input {
-        CliImageInput::ClaudeStream => {
-            let input = claude_stream_input(prompt, images);
-            let args = claude_stream_args(&cli.prompt_args);
-            let out = run_cli_cancellable(&cli.command, &args, Some(&input), timeout, cancel)?;
-            match claude_stream_result(&out.stdout) {
-                Ok(text) if out.success => text,
-                Ok(_) => return Err(format!("{}: {}", cli.name, out.reason())),
-                // A CLI that failed before answering explains itself on standard error.
-                Err(e) if out.success || out.stderr.trim().is_empty() => return Err(format!("{}: {e}", cli.name)),
-                Err(_) => return Err(format!("{}: {}", cli.name, out.reason())),
-            }
-        }
-        CliImageInput::FileFlag(flag) => {
-            let files = TempImages::write(images)?;
-            let mut args = file_image_args(&cli.prompt_args, flag, &files.0);
-            if !cli.prompt_stdin {
-                args.push(prompt.to_string());
-            }
-            let out = run_cli_cancellable(&cli.command, &args, cli.prompt_stdin.then_some(prompt), timeout, cancel)?;
-            let text = out.stdout.trim().to_string();
-            if !out.success || text.is_empty() {
-                return Err(format!("{}: {}", cli.name, out.reason()));
-            }
-            text
-        }
-        CliImageInput::None => unreachable!("handled above"),
-    };
-    let est_tokens = ((prompt.len() + text.len()) / 4).max(1) as u64;
-    Ok((text, est_tokens))
+) -> Result<(String, u64, bool), String> {
+    run_cli_counted(cli, prompt, images, CLI_PROMPT_TIMEOUT, Some(cancel))
 }
 
 #[derive(Debug, Clone)]
 pub struct AiReply {
     pub text: String,
     pub tokens_used: u64,
+    /// The provider sent no token numbers, so `tokens_used` comes from the text length.
+    pub estimated: bool,
 }
 
 pub fn send_byok_prompt(
@@ -1162,6 +1250,11 @@ pub fn send_byok_prompt(
     image_png_base64: Option<&str>,
 ) -> Result<AiReply, ProviderError> {
     send_byok(provider, api_key, system_prompt, user_prompt, image_png_base64.as_slice(), 1024)
+}
+
+fn reply_with_tokens(text: String, counted: Option<u64>, prompt: &str) -> AiReply {
+    let tokens_used = counted.unwrap_or_else(|| estimated_tokens(prompt, &text));
+    AiReply { text, tokens_used, estimated: counted.is_none() }
 }
 
 fn anthropic_content(user_prompt: &str, images: &[&str]) -> Vec<Value> {
@@ -1255,12 +1348,14 @@ fn send_byok(
                 .and_then(|arr| arr.iter().find_map(|b| b.get("text").and_then(|t| t.as_str())))
                 .unwrap_or("")
                 .to_string();
-            let in_tok = val.get("usage").and_then(|u| u.get("input_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
-            let out_tok = val.get("usage").and_then(|u| u.get("output_tokens")).and_then(|v| v.as_u64()).unwrap_or(0);
-            Ok(AiReply {
-                text: reply_text,
-                tokens_used: (in_tok + out_tok).max(1),
-            })
+            let usage = &val["usage"];
+            let counted = usage["input_tokens"].as_u64().zip(usage["output_tokens"].as_u64()).map(|(input, output)| {
+                input
+                    + output
+                    + usage["cache_creation_input_tokens"].as_u64().unwrap_or(0)
+                    + usage["cache_read_input_tokens"].as_u64().unwrap_or(0)
+            });
+            Ok(reply_with_tokens(reply_text, counted, user_prompt))
         }
         ApiFormat::OpenAi => {
             let user_content = openai_content(user_prompt, images);
@@ -1301,15 +1396,8 @@ fn send_byok(
                 .and_then(|t| t.as_str())
                 .unwrap_or("")
                 .to_string();
-            let total_tok = val
-                .get("usage")
-                .and_then(|u| u.get("total_tokens"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or_else(|| ((user_prompt.len() + reply_text.len()) / 4).max(1) as u64);
-            Ok(AiReply {
-                text: reply_text,
-                tokens_used: total_tok,
-            })
+            let counted = val["usage"]["total_tokens"].as_u64();
+            Ok(reply_with_tokens(reply_text, counted, user_prompt))
         }
         ApiFormat::Gemini => {
             let parts = gemini_parts(user_prompt, images);
@@ -1346,15 +1434,8 @@ fn send_byok(
                 .and_then(|arr| arr.iter().find_map(|p| p.get("text").and_then(|t| t.as_str())))
                 .unwrap_or("")
                 .to_string();
-            let total_tok = val
-                .get("usageMetadata")
-                .and_then(|u| u.get("totalTokenCount"))
-                .and_then(|v| v.as_u64())
-                .unwrap_or_else(|| ((user_prompt.len() + reply_text.len()) / 4).max(1) as u64);
-            Ok(AiReply {
-                text: reply_text,
-                tokens_used: total_tok,
-            })
+            let counted = val["usageMetadata"]["totalTokenCount"].as_u64();
+            Ok(reply_with_tokens(reply_text, counted, user_prompt))
         }
     }
 }
@@ -1776,7 +1857,7 @@ mod image_tests {
         let cli = fake(&dir, "claude", "findstr \"^\" >\"%~dp0stdin.txt\"\r\ntype \"%~dp0reply.jsonl\"");
         let flag = std::sync::atomic::AtomicBool::new(false);
 
-        let (text, _) = run_cli_prompt_images(&cli, "What is it?", &[PNG, PNG], &flag).unwrap();
+        let (text, ..) = run_cli_prompt_images(&cli, "What is it?", &[PNG, PNG], &flag).unwrap();
         assert_eq!(text, "a triangle");
         let args = noted_args(&dir);
         assert!(args.contains("--input-format stream-json --output-format stream-json --verbose"), "{args}");
@@ -1788,11 +1869,13 @@ mod image_tests {
         assert_eq!(content[1]["source"]["data"], PNG);
         assert_eq!(content[2]["text"], "What is it?");
 
-        // Without a picture: the arguments, the input and the reading of 0.9.1.
-        let (text, _) = run_cli_prompt_images(&cli, "plain words", &[], &flag).unwrap();
-        assert!(text.contains("\"result\":\"a triangle\""), "standard output is taken as it is");
-        assert!(!noted_args(&dir).contains("stream-json"));
-        assert_eq!(std::fs::read_to_string(dir.join("stdin.txt")).unwrap().trim(), "plain words");
+        // Without a picture the run is structured too, so its token numbers are read.
+        let (text, ..) = run_cli_prompt_images(&cli, "plain words", &[], &flag).unwrap();
+        assert_eq!(text, "a triangle");
+        assert!(noted_args(&dir).contains("stream-json"));
+        let sent: Value = serde_json::from_str(std::fs::read_to_string(dir.join("stdin.txt")).unwrap().trim()).unwrap();
+        assert_eq!(sent["message"]["content"].as_array().unwrap().len(), 1);
+        assert_eq!(sent["message"]["content"][0]["text"], "plain words");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1820,7 +1903,7 @@ mod image_tests {
         };
 
         // Success: the files exist while the program runs.
-        let ok = fake(&dir, "codex", "copy /b \"%~7\" \"%~dp0seen.png\" >nul\r\necho fine");
+        let ok = fake(&dir, "codex", "copy /b \"%~8\" \"%~dp0seen.png\" >nul\r\necho fine");
         assert_eq!(run_cli_prompt_images(&ok, "x", &[PNG, PNG], &flag).unwrap().0, "fine");
         assert!(std::fs::read(dir.join("seen.png")).unwrap().starts_with(b"\x89PNG"));
         gone(noted_pictures(&dir));
@@ -1830,7 +1913,7 @@ mod image_tests {
         gone(noted_pictures(&dir));
 
         let hangs = fake(&dir, "codex", "ping -n 30 127.0.0.1 >nul");
-        let err = run_cli_images_within(&hangs, "x", &[PNG, PNG], Duration::from_secs(2), None).unwrap_err();
+        let err = run_cli_counted(&hangs, "x", &[PNG, PNG], Duration::from_secs(2), None).unwrap_err();
         assert!(err.contains("did not answer"), "{err}");
         gone(noted_pictures(&dir));
 
@@ -1873,7 +1956,7 @@ mod image_tests {
         let failed = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"please log in\"}";
         assert_eq!(claude_stream_result(failed).unwrap_err(), "please log in");
         let good = "noise\n{\"type\":\"result\",\"subtype\":\"success\",\"result\":\" ok \"}\n";
-        assert_eq!(claude_stream_result(good).unwrap(), "ok");
+        assert_eq!(claude_stream_result(good).unwrap().0, "ok");
     }
 
     #[cfg(windows)]
@@ -1901,5 +1984,61 @@ mod image_tests {
         assert_eq!(o[2]["image_url"]["url"], "data:image/png;base64,2");
         let g = gemini_parts("u", &["1", "2"]);
         assert_eq!((g.len(), &g[2]["inlineData"]["data"]), (3, &json!("2")));
+    }
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn tb39_claude_result_adds_both_cache_counts() {
+        let line = r#"{"type":"result","subtype":"success","is_error":false,"result":"OK","usage":{"input_tokens":2,"cache_creation_input_tokens":1496,"cache_read_input_tokens":649,"output_tokens":4}}"#;
+        assert_eq!(claude_stream_result(line).unwrap(), ("OK".to_string(), Some(2151)));
+        let bare = r#"{"type":"result","subtype":"success","result":"OK"}"#;
+        assert_eq!(claude_stream_result(bare).unwrap().1, None);
+    }
+
+    #[test]
+    fn tb39_codex_events_count_cache_and_reasoning_once() {
+        let out = concat!(
+            r#"{"type":"thread.started","thread_id":"t"}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"type":"error","message":"a setting is ignored"}}"#,
+            "\n",
+            r#"{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}"#,
+            "\n",
+            r#"{"type":"turn.completed","usage":{"input_tokens":28042,"cached_input_tokens":14080,"cache_write_input_tokens":0,"output_tokens":49,"reasoning_output_tokens":42}}"#,
+        );
+        assert_eq!(codex_events(out), Some((Ok("OK".to_string()), Some(28091))));
+        let failed = r#"{"type":"turn.failed","error":{"message":"please log in"}}"#;
+        assert_eq!(codex_events(failed), Some((Err("please log in".to_string()), None)));
+        assert_eq!(codex_events("plain words"), None);
+    }
+
+    #[test]
+    fn tb39_a_reply_without_numbers_is_marked_as_estimated() {
+        let guessed = reply_with_tokens("12345678".into(), None, "abcd");
+        assert!(guessed.estimated && guessed.tokens_used == 3);
+        assert!(!reply_with_tokens("x".into(), Some(9), "y").estimated);
+    }
+
+    #[test]
+    fn tb40_the_old_shipped_limit_becomes_no_limit_once() {
+        let dir = std::env::temp_dir().join(format!("ZZTest-limit-{}", std::process::id()));
+        let presets = PresetsFile::default();
+        assert_eq!(AiConfig::from_presets(&presets).session_token_limit, 0);
+        let load = |json: &str| {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("ai-providers.json"), json).unwrap();
+            AiConfig::load(Some(&dir), &presets)
+        };
+        assert_eq!(load(r#"{"session_token_limit":50000}"#).session_token_limit, 0);
+        assert_eq!(load(r#"{"session_token_limit":1234}"#).session_token_limit, 1234);
+        let mut typed = load(r#"{"session_token_limit":50000}"#);
+        typed.session_token_limit = 50_000;
+        typed.save(&dir).unwrap();
+        assert_eq!(AiConfig::load(Some(&dir), &presets).session_token_limit, 50_000);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

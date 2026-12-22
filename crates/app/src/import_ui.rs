@@ -387,6 +387,11 @@ impl EditorApp {
                 .and_then(|e| e.to_str())
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
+            // With the Agent panel open, pictures become reference pictures.
+            if self.agent.open && matches!(ext.as_str(), "png" | "jpg" | "jpeg") {
+                self.agent_attach_path(&p);
+                continue;
+            }
             if ext == "svg" {
                 if self.active_name.is_empty() || self.stage.overview {
                     self.fail(text::get("NO_OPEN_GLYPH"));

@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+eframe = { version = "=0.38.0", default-features = false, features = ["default_fonts", "glow", "accesskit", "clipboard"] }
 font-editor-core = { path = "../core" }
 font-editor-io = { path = "../io" }
 font-editor-agent = { path = "../agent" }

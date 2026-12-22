@@ -10,6 +10,7 @@ use font_editor_agent::chat_agent::{
 use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates, split_skill,
 };
+use crate::agent_extras::{Card, Draft, Queued, Reference, ReplyAction, agent_cards, agent_reply, elapsed_text};
 use crate::agent_skills_ui::SkillForm;
 use font_editor_agent::user_skills::UserSkill;
 use font_editor_agent::providers::{AiEngineMode, CliImageInput, run_cli_prompt_images, send_byok_prompt_images};
@@ -47,13 +48,21 @@ pub(crate) struct Message {
     pub score: Option<(u32, u32)>,
     pub duration_ms: u64,
     pub tokens: u64,
+    /// `tokens` holds an estimate for at least one step.
+    pub estimated: bool,
     pub changed: Vec<String>,
     pub state: ChangeState,
     pub review: ReviewState,
+    /// The tool calls of the turn, failed ones included.
+    pub cards: Vec<Card>,
+    /// Names of the reference pictures sent with a request.
+    pub attachments: Vec<String>,
+    /// Set on the reply of a failed turn.
+    pub retry: Option<Box<Draft>>,
 }
 
 impl Message {
-    fn new(user: bool, text: impl Into<String>) -> Self {
+    pub(crate) fn new(user: bool, text: impl Into<String>) -> Self {
         Self {
             user,
             text: text.into(),
@@ -62,9 +71,13 @@ impl Message {
             score: None,
             duration_ms: 0,
             tokens: 0,
+            estimated: false,
             changed: Vec::new(),
             state: ChangeState::None,
             review: ReviewState::Off,
+            cards: Vec::new(),
+            attachments: Vec::new(),
+            retry: None,
         }
     }
 }
@@ -81,21 +94,22 @@ enum Event {
     Done(Box<TurnOutcome>),
 }
 
-struct Running {
+pub(crate) struct Running {
     rx: mpsc::Receiver<Event>,
     cancel: Arc<AtomicBool>,
     project: String,
     chat: usize,
-    /// The latest thought or tool call.
+    draft: Draft,
+    started: std::time::Instant,
+    cards: Vec<Card>,
+    /// The latest thought, or the tool running now.
     progress: Option<Progress>,
-    /// The request being sent and the limit of this turn.
-    step: Option<(usize, usize)>,
     /// The result is being checked with a picture.
     reviewing: bool,
 }
 
 /// A change waiting for Apply.
-struct Pending {
+pub(crate) struct Pending {
     change: StagedChange,
     project: String,
     chat: usize,
@@ -112,6 +126,12 @@ struct Applied {
 }
 
 pub(crate) struct AgentState {
+    /// Pictures attached to the request being written.
+    pub(crate) references: Vec<Reference>,
+    pub(crate) queue: Vec<Queued>,
+    /// Stands in for the chosen AI in tests.
+    #[cfg(test)]
+    pub(crate) engine: Option<Box<dyn FnMut() -> Ask>>,
     pub open: bool,
     pub mode: AgentMode,
     pub auto: bool,
@@ -123,15 +143,21 @@ pub(crate) struct AgentState {
     /// The folder the skills were read from.
     pub(crate) skills_folder: Option<std::path::PathBuf>,
     pub(crate) skill_form: Option<SkillForm>,
-    running: Option<Running>,
+    pub(crate) running: Option<Running>,
     stopped: Vec<mpsc::Receiver<Event>>,
-    pending: Option<Pending>,
+    /// Shared with the running turn's AI call; see `Message::estimated`.
+    estimated: Arc<AtomicBool>,
+    pub(crate) pending: Option<Pending>,
     applied: Option<Applied>,
 }
 
 impl Default for AgentState {
     fn default() -> Self {
         Self {
+            references: Vec::new(),
+            queue: Vec::new(),
+            #[cfg(test)]
+            engine: None,
             open: false,
             mode: AgentMode::Ask,
             auto: false,
@@ -144,6 +170,7 @@ impl Default for AgentState {
             skill_form: None,
             running: None,
             stopped: Vec::new(),
+            estimated: Arc::default(),
             pending: None,
             applied: None,
         }
@@ -155,23 +182,19 @@ fn pictures<'a>(ask: &AskRequest<'a>) -> Vec<&'a str> {
     ask.images.iter().map(|i| i.png_base64.as_str()).collect()
 }
 
-fn step_of(now: usize, limit: usize) -> String {
-    text::get("AGENT_STEP_OF").replace("{n}", &now.to_string()).replace("{max}", &limit.to_string())
-}
-
-fn step_line(step: &ToolStep) -> String {
+pub(crate) fn step_line(step: &ToolStep) -> String {
     crate::ai_ui::localized_tool_action_summary(&step.tool, &step.args, text::english())
 }
 
 /// A long summary stays on one line in a list.
-fn short(text: &str) -> String {
+pub(crate) fn short(text: &str) -> String {
     match text.char_indices().nth(44) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_string(),
     }
 }
 
-fn count_text(key: &str, n: usize) -> String {
+pub(crate) fn count_text(key: &str, n: usize) -> String {
     let key = if n == 1 { format!("{key}_ONE") } else { key.to_string() };
     text::get(&key).replace("{n}", &n.to_string())
 }
@@ -197,6 +220,8 @@ impl EditorApp {
         ];
         reply.flagged = vec![if english { "Sample item that needs attention" } else { "Contoh hal yang perlu perhatian" }.into()];
         reply.score = Some((86, 92));
+        reply.cards = reply.work.iter().map(|step| Card { step: step.clone(), ok: true, changed: Vec::new() }).collect();
+        reply.cards[1].changed = vec!["A".into()];
         reply.duration_ms = 4200;
         reply.tokens = 512;
         reply.changed = vec!["A".into()];
@@ -221,7 +246,7 @@ impl EditorApp {
             .map_or(&[], Vec::as_slice)
     }
 
-    fn agent_message(&mut self, project: &str, chat: usize, message: usize) -> Option<&mut Message> {
+    pub(crate) fn agent_message(&mut self, project: &str, chat: usize, message: usize) -> Option<&mut Message> {
         self.agent.chats.get_mut(project)?.list.get_mut(chat)?.get_mut(message)
     }
 
@@ -235,11 +260,11 @@ impl EditorApp {
     }
 
     /// The existing AI permission still counts: read only stays read only.
-    fn agent_turn_mode(&self) -> AgentMode {
+    fn agent_turn_mode(&self, asked: AgentMode) -> AgentMode {
         if self.ai_permission == PermissionLevel::ReadOnly {
             AgentMode::Ask
         } else {
-            self.agent.mode
+            asked
         }
     }
 
@@ -264,7 +289,7 @@ impl EditorApp {
     }
 
     /// Whether the chosen AI can be shown a picture. A command without a known way to take one cannot.
-    fn agent_reads_images(&self) -> bool {
+    pub(crate) fn agent_reads_images(&self) -> bool {
         match self.ai.config.mode {
             AiEngineMode::Byok => self.ai_selected_model_supports_vision(),
             AiEngineMode::Cli => self.ai.config.active_cli().is_some_and(|c| c.image_input != CliImageInput::None),
@@ -272,14 +297,54 @@ impl EditorApp {
         }
     }
 
+    /// What the composer holds, as a request.
+    fn agent_draft(&self) -> Draft {
+        Draft {
+            prompt: self.agent.input.trim().to_string(),
+            mode: self.agent.mode,
+            references: self.agent.references.clone(),
+        }
+    }
+
+    fn agent_clear_composer(&mut self) {
+        self.agent.input.clear();
+        self.agent.references.clear();
+    }
+
+    /// Send what the composer holds, or queue it behind the running turn.
     pub(crate) fn agent_send(&mut self, ctx: &egui::Context) {
+        let draft = self.agent_draft();
+        if draft.prompt.is_empty() {
+            return;
+        }
+        let sent = if self.agent.running.is_some() {
+            self.agent_enqueue(draft)
+        } else {
+            self.agent_send_draft(ctx, draft)
+        };
+        if sent {
+            self.agent_clear_composer();
+        }
+    }
+
+    /// Start a turn with the chosen AI. False when it could not start.
+    pub(crate) fn agent_send_draft(&mut self, ctx: &egui::Context, draft: Draft) -> bool {
+        #[cfg(test)]
+        if let Some(mut engine) = self.agent.engine.take() {
+            let ask = engine();
+            self.agent.engine = Some(engine);
+            return self.agent_run_draft(ctx, Arc::new(AtomicBool::new(false)), ask, draft);
+        }
         if let Some(reason) = self.agent_blocker() {
             self.agent.notice = reason.to_string();
-            return;
+            return false;
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         let en = text::english();
+        // Set when any step of this turn had no token numbers from the AI.
+        self.agent.estimated = Arc::default();
+        let estimated = self.agent.estimated.clone();
         let ask: Ask = match self.ai.config.mode {
             AiEngineMode::Byok => {
                 let provider = self.ai.config.active_provider().cloned();
@@ -287,7 +352,10 @@ impl EditorApp {
                     let p = provider.as_ref().ok_or("No provider")?;
                     let key = keyring_store::load_api_key(&p.id).ok().flatten().unwrap_or_default();
                     send_byok_prompt_images(p, &key, ask.system, ask.user, &pictures(ask))
-                        .map(|r| (r.text, r.tokens_used))
+                        .map(|r| {
+                            estimated.fetch_or(r.estimated, Ordering::Relaxed);
+                            (r.text, r.tokens_used)
+                        })
                         .map_err(|e| e.localized(en))
                 })
             }
@@ -295,22 +363,39 @@ impl EditorApp {
                 let cli = self.ai.config.active_cli().cloned();
                 Box::new(move |ask| {
                     let c = cli.as_ref().ok_or("No CLI")?;
-                    run_cli_prompt_images(c, &format!("{}\n{}", ask.system, ask.user), &pictures(ask), &stop)
+                    run_cli_prompt_images(c, &format!("{}\n{}", ask.system, ask.user), &pictures(ask), &stop).map(
+                        |(text, tokens, guessed)| {
+                            estimated.fetch_or(guessed, Ordering::Relaxed);
+                            (text, tokens)
+                        },
+                    )
                 })
             }
         };
-        self.agent_start(ctx, cancel, ask);
+        self.agent_run_draft(ctx, cancel, ask, draft)
     }
 
-    pub(crate) fn agent_start(&mut self, ctx: &egui::Context, cancel: Arc<AtomicBool>, mut ask: Ask) {
-        let prompt = self.agent.input.trim().to_string();
-        if prompt.is_empty() || self.agent.running.is_some() {
-            return;
+    #[cfg(test)]
+    pub(crate) fn agent_start(&mut self, ctx: &egui::Context, cancel: Arc<AtomicBool>, ask: Ask) {
+        let draft = self.agent_draft();
+        if !draft.prompt.is_empty() && self.agent_run_draft(ctx, cancel, ask, draft) {
+            self.agent_clear_composer();
+        }
+    }
+
+    fn agent_run_draft(&mut self, ctx: &egui::Context, cancel: Arc<AtomicBool>, mut ask: Ask, draft: Draft) -> bool {
+        if self.agent.running.is_some() {
+            return false;
         }
         if self.agent_over_limit() {
             self.agent.notice = text::get("AI_TOKEN_LIMIT_REACHED").to_string();
-            return;
+            return false;
         }
+        if !draft.references.is_empty() && !self.agent_reads_images() {
+            self.agent.notice = text::get("AGENT_IMAGES_UNREADABLE").to_string();
+            return false;
+        }
+        let prompt = draft.prompt.clone();
         self.agent_discard();
         self.agent.notice.clear();
         self.agent_skills_refresh(false);
@@ -322,7 +407,8 @@ impl EditorApp {
             .map(|w| (w[0].text.clone(), w[1].text.clone()))
             .collect();
         let req = TurnRequest {
-            mode: self.agent_turn_mode(),
+            mode: self.agent_turn_mode(draft.mode),
+            references: draft.pictures(),
             prompt: prompt.clone(),
             history,
             english: text::english(),
@@ -345,8 +431,9 @@ impl EditorApp {
             chats.current = 0;
         }
         let chat = chats.current;
-        chats.list[chat].push(Message::new(true, prompt));
-        self.agent.input.clear();
+        let mut request = Message::new(true, prompt);
+        request.attachments = draft.references.iter().map(|r| r.name.clone()).collect();
+        chats.list[chat].push(request);
         let (tx, rx) = mpsc::channel();
         let stop = cancel.clone();
         let repaint = ctx.clone();
@@ -358,7 +445,18 @@ impl EditorApp {
             let _ = tx.send(Event::Done(Box::new(outcome)));
             repaint.request_repaint();
         });
-        self.agent.running = Some(Running { rx, cancel, project, chat, progress: None, step: None, reviewing: false });
+        self.agent.running = Some(Running {
+            rx,
+            cancel,
+            project,
+            chat,
+            draft,
+            started: std::time::Instant::now(),
+            cards: Vec::new(),
+            progress: None,
+            reviewing: false,
+        });
+        true
     }
 
     /// Stop at once. The copy the worker edits is thrown away, so the font stays as it was.
@@ -368,8 +466,11 @@ impl EditorApp {
         };
         run.cancel.store(true, Ordering::SeqCst);
         if let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
-            chat.push(Message::new(false, text::get("AGENT_STOPPED")));
+            let mut message = Message::new(false, text::get("AGENT_STOPPED"));
+            message.cards = run.cards;
+            chat.push(message);
         }
+        self.agent_hold_queue(&run.project, run.chat);
         self.agent.stopped.push(run.rx);
     }
 
@@ -396,7 +497,11 @@ impl EditorApp {
         if let Some(run) = self.agent.running.as_mut() {
             loop {
                 match run.rx.try_recv() {
-                    Ok(Event::Progress(Progress::Step { now, limit })) => run.step = Some((now, limit)),
+                    Ok(Event::Progress(Progress::Step { .. })) => {}
+                    Ok(Event::Progress(Progress::ToolDone { step, ok, changed })) => {
+                        run.cards.push(Card { step, ok, changed });
+                        run.progress = None;
+                    }
                     Ok(Event::Progress(Progress::Reviewing)) => {
                         run.reviewing = true;
                         run.progress = None;
@@ -417,21 +522,28 @@ impl EditorApp {
                 }
             }
         }
-        if lost
+        if lost && let Some(run) = self.agent.running.take() {
+            self.agent_hold_queue(&run.project, run.chat);
+            if let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
+                let mut message = Message::new(false, text::get("AGENT_FAILED"));
+                message.cards = run.cards;
+                message.retry = Some(Box::new(run.draft));
+                chat.push(message);
+            }
+        }
+        if let Some(out) = outcome
             && let Some(run) = self.agent.running.take()
-                && let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
-                    chat.push(Message::new(false, text::get("AGENT_FAILED")));
-                }
-        let Some(out) = outcome else {
-            return;
-        };
-        let Some(run) = self.agent.running.take() else {
-            return;
-        };
-        self.agent_finish(run.project, run.chat, out);
+        {
+            self.agent_finish(run, out);
+        }
+        self.agent_pump(ctx);
     }
 
-    fn agent_finish(&mut self, project: String, chat: usize, out: TurnOutcome) {
+    fn agent_finish(&mut self, run: Running, out: TurnOutcome) {
+        let Running { project, chat, draft, cards, .. } = run;
+        if out.status != TurnStatus::Done {
+            self.agent_hold_queue(&project, chat);
+        }
         let (status, note) = match &out.status {
             TurnStatus::Done => ("OK", None),
             TurnStatus::Cancelled => ("STOPPED", Some(text::get("AGENT_STOPPED").to_string())),
@@ -446,9 +558,14 @@ impl EditorApp {
             message.score = Some((out.check_before, out.check_after));
         }
         message.work = out.work;
+        message.cards = cards;
+        if matches!(out.status, TurnStatus::Failed(_)) {
+            message.retry = Some(Box::new(draft));
+        }
         message.flagged = out.flagged;
         message.duration_ms = out.duration_ms;
         message.tokens = out.tokens;
+        message.estimated = self.agent.estimated.load(Ordering::Relaxed);
         message.review = out.review;
         if out.change.is_some() {
             message.changed = out.changed_glyphs;
@@ -675,6 +792,10 @@ impl EditorApp {
 
     fn agent_messages(&mut self, ui: &mut egui::Ui) {
         let messages = self.agent_chat().to_vec();
+        let glyphs = self.document.names();
+        let busy = self.agent.running.is_some();
+        let mut show = None;
+        let mut retry = None;
         egui::ScrollArea::vertical()
             .id_salt("agent-messages")
             .auto_shrink([false, false])
@@ -682,6 +803,11 @@ impl EditorApp {
             .show(ui, |ui| {
                 if messages.is_empty() {
                     ui.weak(text::get("AGENT_EMPTY"));
+                    for starter in self.agent_starters() {
+                        if ui.button(&starter).clicked() {
+                            self.agent.input = starter;
+                        }
+                    }
                 }
                 for (i, m) in messages.iter().enumerate() {
                     ui.push_id(i, |ui| {
@@ -689,20 +815,26 @@ impl EditorApp {
                             self.card(ui).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(&m.text);
+                                for name in &m.attachments {
+                                    ui.small(format!("{} {name}", ico::PAPERCLIP));
+                                }
                             });
                         } else {
-                            agent_reply(ui, m);
+                            match agent_reply(ui, m, &glyphs, busy) {
+                                Some(ReplyAction::Show(name)) => show = Some(name),
+                                Some(ReplyAction::Retry) => retry = Some(i),
+                                None => {}
+                            }
                         }
                     });
                     ui.add_space(6.0);
                 }
                 if let Some(run) = &self.agent.running {
+                    show = agent_cards(ui, &run.cards, &glyphs).or(show.take());
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(text::get(if run.reviewing { "AGENT_REVIEWING" } else { "AGENT_WORKING" }));
-                        if let Some((now, limit)) = run.step {
-                            ui.weak(step_of(now, limit));
-                        }
+                        ui.weak(elapsed_text(run.started.elapsed().as_millis() as u64));
                     });
                     match &run.progress {
                         Some(Progress::Thought(thought)) => {
@@ -711,10 +843,16 @@ impl EditorApp {
                         Some(Progress::Tool(step)) => {
                             ui.weak(step_line(step));
                         }
-                        Some(Progress::Step { .. } | Progress::Reviewing) | None => {}
+                        Some(Progress::Step { .. } | Progress::ToolDone { .. } | Progress::Reviewing) | None => {}
                     }
                 }
             });
+        if let Some(name) = show {
+            self.agent_show(&[name]);
+        }
+        if let Some(message) = retry {
+            self.agent_retry(&ui.ctx().clone(), message);
+        }
     }
 
     /// The bar for the change that waits for Apply, or the last one applied.
@@ -808,7 +946,20 @@ impl EditorApp {
                 }
                 send = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
             });
+            let pasted: Vec<Arc<egui::ColorImage>> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PasteImage(image) => Some(image.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for image in pasted {
+                self.agent_paste_picture(&image);
+            }
         }
+        self.agent_queue_list(ui);
         if !suggestions.is_empty() {
             egui::ScrollArea::vertical().id_salt("agent-suggestions").max_height(160.0).show(ui, |ui| {
                 for (value, shown) in &suggestions {
@@ -818,6 +969,7 @@ impl EditorApp {
                 }
             });
         }
+        self.agent_reference_strip(ui);
         ui.add(
             egui::TextEdit::multiline(&mut self.agent.input)
                 .id(id)
@@ -853,21 +1005,26 @@ impl EditorApp {
         if self.agent.mode == AgentMode::Agent && self.ai_permission == PermissionLevel::ReadOnly {
             ui.small(text::get("AGENT_READ_ONLY"));
         }
-        if self.agent.running.is_some() {
-            if ui.button(text::get("AGENT_STOP")).clicked() {
-                self.agent_stop();
-            }
-        } else {
-            let blocker = self.agent_blocker();
-            let ready = blocker.is_none() && !self.agent.input.trim().is_empty();
-            if ui.add_enabled(ready, egui::Button::new(text::get("AGENT_SEND"))).clicked() {
+        let busy = self.agent.running.is_some();
+        let blocker = if busy { None } else { self.agent_blocker() };
+        let typed = !self.agent.input.trim().is_empty();
+        ui.horizontal_wrapped(|ui| {
+            self.agent_attach_button(ui);
+            if busy {
+                if ui.button(text::get("AGENT_STOP")).clicked() {
+                    self.agent_stop();
+                }
+                if ui.add_enabled(typed, egui::Button::new(text::get("AGENT_QUEUE_ADD"))).clicked() {
+                    send = true;
+                }
+            } else if ui.add_enabled(blocker.is_none() && typed, egui::Button::new(text::get("AGENT_SEND"))).clicked() {
                 send = true;
             }
-            if let Some(reason) = blocker {
-                ui.small(reason);
-            }
+        });
+        if let Some(reason) = blocker {
+            ui.small(reason);
         }
-        if send && self.agent.running.is_none() {
+        if send {
             self.agent_send(&ui.ctx().clone());
         }
     }
@@ -938,62 +1095,6 @@ fn icon(ui: &mut egui::Ui, glyph: &str, key: &'static str) -> egui::Response {
     let response = ui.button(glyph);
     label(&response, key);
     response
-}
-
-/// What became of the picture check, when there is something to tell.
-fn review_note(review: ReviewState) -> Option<&'static str> {
-    match review {
-        ReviewState::Off | ReviewState::NotNeeded => None,
-        ReviewState::NoImages => Some("AGENT_REVIEW_NO_IMAGES"),
-        ReviewState::TokenLimit => Some("AGENT_REVIEW_TOKEN_LIMIT"),
-        ReviewState::Kept => Some("AGENT_REVIEW_KEPT"),
-        ReviewState::RolledBack => Some("AGENT_REVIEW_ROLLED_BACK"),
-        ReviewState::Failed => Some("AGENT_REVIEW_FAILED"),
-    }
-}
-
-fn agent_reply(ui: &mut egui::Ui, m: &Message) {
-    ui.label(&m.text);
-    if !m.work.is_empty() {
-        egui::CollapsingHeader::new(text::get("AGENT_WORK")).default_open(true).show(ui, |ui| {
-            for line in &m.work {
-                ui.small(step_line(line));
-            }
-            if let Some(key) = review_note(m.review) {
-                ui.small(text::get(key));
-            }
-        });
-    }
-    if let Some((before, after)) = m.score {
-        ui.strong(format!("{}: {before} → {after}", text::get("AGENT_SCORE")));
-    }
-    if !m.flagged.is_empty() {
-        ui.strong(text::get("AGENT_ATTENTION"));
-        for line in &m.flagged {
-            ui.label(format!("• {line}"));
-        }
-    }
-    let state = match m.state {
-        ChangeState::Undone => Some("AGENT_STATE_UNDONE"),
-        ChangeState::Discarded => Some("AGENT_STATE_DISCARDED"),
-        _ => None,
-    };
-    if let Some(key) = state {
-        ui.weak(text::get(key));
-    }
-    ui.horizontal_wrapped(|ui| {
-        if ui.small_button(text::get("AGENT_COPY")).clicked() {
-            ui.ctx().copy_text(m.text.clone());
-        }
-        if m.duration_ms > 0 {
-            let seconds = format!("{:.1}", m.duration_ms as f64 / 1000.0);
-            let seconds = if text::english() { seconds } else { seconds.replace('.', ",") };
-            ui.weak(text::get("AGENT_SECONDS").replace("{n}", &seconds));
-        }
-        if m.tokens > 0 {
-            ui.weak(count_text("AGENT_TOKENS", m.tokens as usize));
-        }
-    });
 }
 
 #[cfg(test)]
@@ -1114,18 +1215,13 @@ mod tests {
         }));
         at_first.recv_timeout(Duration::from_secs(10)).unwrap();
         app.poll_agent(&ctx);
-        assert_eq!(app.agent.running.as_ref().unwrap().step, Some((1, 24)));
-        // The app language is global and another test may switch it.
-        assert_eq!(text::in_language("AGENT_STEP_OF", true), "Step {n} of {max}");
-        assert_eq!(text::in_language("AGENT_STEP_OF", false), "Langkah {n} dari {max}");
-        let shown = step_of(5, 24);
-        assert!(["Step 5 of 24", "Langkah 5 dari 24"].contains(&shown.as_str()));
         release.send(()).unwrap();
         wait(&mut app, &ctx);
         let reply = app.agent_chat().last().unwrap().clone();
         assert_eq!(reply.state, ChangeState::Waiting);
         assert_eq!(reply.text, text::get("AGENT_STEP_LIMIT_READY"));
-        assert_eq!(reply.tokens, 24);
+        assert_eq!(reply.tokens, 60, "the safety limit is 60 requests");
+        assert!(reply.retry.is_none(), "a turn that waits for a decision is not a failed one");
         assert!(before.same_font(&StagingFont::capture(&app)), "nothing changes before Apply");
         app.agent_apply();
         assert!(!before.same_font(&StagingFont::capture(&app)));
@@ -1312,7 +1408,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_during_a_turn_keeps_the_typed_text() {
+    fn enter_during_a_turn_queues_the_typed_text() {
         let (mut app, ctx) = focused_composer("hello");
         let (release, gate) = mpsc::channel::<()>();
         app.agent_start(&ctx, Arc::new(AtomicBool::new(false)), Box::new(move |_| {
@@ -1322,10 +1418,12 @@ mod tests {
         assert!(app.agent_running());
         app.agent.input = "next request".into();
         composer_frame(&mut app, &ctx, egui::Modifiers::NONE, Some(egui::Key::Enter));
-        assert_eq!(app.agent.input, "next request");
+        assert_eq!(app.agent.input, "");
+        assert_eq!(app.agent.queue.len(), 1);
+        assert_eq!(app.agent.queue[0].draft.prompt, "next request");
+        app.agent.queue.clear();
         release.send(()).unwrap();
         wait(&mut app, &ctx);
-        assert_eq!(app.agent.input, "next request");
     }
 
     #[test]
@@ -1426,5 +1524,236 @@ mod tests {
         }
         app.agent_new_chat();
         assert!(app.agent_chat().is_empty());
+    }
+
+    // Stage F: step cards, retry, queue, reference pictures and the token limit.
+
+    type Seen = Arc<Mutex<Vec<(String, Vec<String>)>>>;
+
+    /// An AI that records each request and gives the listed answers in turn.
+    fn engine(app: &mut EditorApp, answers: Vec<Result<&'static str, &'static str>>, tokens: u64) -> Seen {
+        let seen: Seen = Arc::default();
+        let log = seen.clone();
+        let answers = Arc::new(Mutex::new(std::collections::VecDeque::from(answers)));
+        app.agent.engine = Some(Box::new(move || {
+            let (log, answers) = (log.clone(), answers.clone());
+            Box::new(move |ask: &AskRequest| {
+                let images = ask.images.iter().map(|i| i.png_base64.clone()).collect();
+                log.lock().unwrap().push((ask.user.to_string(), images));
+                let next = answers.lock().unwrap().pop_front().unwrap_or(Ok(r#"{"tool_calls":[],"final_reply":"ok"}"#));
+                next.map(|a| (a.to_string(), tokens)).map_err(String::from)
+            })
+        }));
+        seen
+    }
+
+    fn reading_cli(app: &mut EditorApp, input: CliImageInput) {
+        app.ai.config.mode = AiEngineMode::Cli;
+        app.ai.config.active_cli_id = "c".into();
+        app.ai.config.clis = vec![cli(input)];
+    }
+
+    fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::from(image::RgbImage::from_pixel(width, height, image::Rgb([10, 20, 30])))
+            .write_to(&mut out, format)
+            .unwrap();
+        out.into_inner()
+    }
+
+    fn send(app: &mut EditorApp, ctx: &egui::Context, prompt: &str) {
+        app.agent.input = prompt.into();
+        app.agent_send(ctx);
+    }
+
+    fn requests(app: &mut EditorApp) -> Vec<String> {
+        app.agent_chat().iter().filter(|m| m.user).map(|m| m.text.clone()).collect()
+    }
+
+    const SPACING: &str = r#"{"tool_calls":[{"name":"set_spacing","arguments":{"items":[{"glyph":"A","left":40,"right":40}]}}]}"#;
+
+    #[test]
+    fn tb27_each_tool_call_gets_a_card_failed_ones_too() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        let bad = r#"{"tool_calls":[{"name":"set_spacing","arguments":{"items":[{"glyph":"nothing","left":1,"right":1}]}}]}"#;
+        engine(&mut app, vec![Ok(bad), Ok(SPACING)], 5);
+        send(&mut app, &ctx, "tidy");
+        wait(&mut app, &ctx);
+        let reply = app.agent_chat().last().unwrap().clone();
+        let seen: Vec<(&str, bool, &[String])> =
+            reply.cards.iter().map(|c| (c.step.tool.as_str(), c.ok, c.changed.as_slice())).collect();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert_eq!(seen[0], ("set_spacing", false, &[][..]));
+        assert_eq!(seen[1], ("set_spacing", true, &["A".to_string()][..]));
+        assert_eq!(reply.tokens, 15);
+        // The step counter is gone from the panel and from the strings.
+        assert_eq!(text::in_language("AGENT_STEP_OF", true), "?");
+        app.agent_show(&["A".to_string()]);
+        assert_eq!(app.active_name, "A");
+    }
+
+    #[test]
+    fn tb28_try_again_sends_the_same_request_once() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        reading_cli(&mut app, CliImageInput::ClaudeStream);
+        let seen = engine(&mut app, vec![Err("offline")], 1);
+        app.agent_attach("sketch.png", &picture(20, 20, image::ImageFormat::Png));
+        send(&mut app, &ctx, "/tidy the A");
+        wait(&mut app, &ctx);
+        assert!(app.agent.references.is_empty(), "sent pictures leave the composer");
+        let failed = app.agent_chat().len() - 1;
+        assert!(app.agent_chat()[failed].retry.is_some());
+        app.agent.mode = AgentMode::Ask;
+        app.agent_retry(&ctx, failed);
+        app.agent_retry(&ctx, failed);
+        wait(&mut app, &ctx);
+        app.agent_retry(&ctx, failed);
+        assert!(!app.agent_running());
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].1, seen[1].1, "the same pictures");
+        assert_eq!(seen[0].1.len(), 1);
+        assert_eq!(requests(&mut app), ["/tidy the A", "/tidy the A"]);
+        assert_eq!(app.agent_chat().last().unwrap().state, ChangeState::None);
+    }
+
+    #[test]
+    fn tb29_queued_requests_run_in_order_and_stop_at_a_problem() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.agent.mode = AgentMode::Ask;
+        engine(&mut app, vec![], 1);
+        send(&mut app, &ctx, "first");
+        for name in ["second", "third", "fourth", "fifth", "sixth"] {
+            send(&mut app, &ctx, name);
+        }
+        assert_eq!(app.agent.queue.len(), 5);
+        send(&mut app, &ctx, "seventh");
+        assert_eq!(app.agent.queue.len(), 5);
+        assert_eq!(app.agent.notice, text::get("AGENT_QUEUE_FULL"));
+        assert_eq!(app.agent.input, "seventh", "a request that did not fit stays in the box");
+        wait(&mut app, &ctx);
+        assert_eq!(requests(&mut app), ["first", "second", "third", "fourth", "fifth", "sixth"]);
+        assert!(app.agent.queue.is_empty());
+
+        // A failed turn holds the queue until the user continues it.
+        engine(&mut app, vec![Err("offline")], 1);
+        send(&mut app, &ctx, "broken");
+        send(&mut app, &ctx, "after broken");
+        wait(&mut app, &ctx);
+        app.poll_agent(&ctx);
+        assert!(!app.agent_running());
+        assert_eq!(app.agent.queue.len(), 1);
+        assert!(app.agent.queue[0].held);
+        app.agent.queue[0].held = false;
+        app.poll_agent(&ctx);
+        wait(&mut app, &ctx);
+        assert_eq!(requests(&mut app).last().unwrap(), "after broken");
+
+        // So does stopping.
+        send(&mut app, &ctx, "stopped");
+        send(&mut app, &ctx, "after stopped");
+        app.agent_stop();
+        app.poll_agent(&ctx);
+        assert!(!app.agent_running() && app.agent.queue[0].held);
+        app.agent.queue.clear();
+
+        // And a change that waits for the user's decision.
+        app.agent.mode = AgentMode::Agent;
+        engine(&mut app, vec![Ok(SPACING)], 1);
+        send(&mut app, &ctx, "change");
+        send(&mut app, &ctx, "after change");
+        let started = Instant::now();
+        while app.agent_running() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+            app.poll_agent(&ctx);
+        }
+        assert!(app.agent.pending.is_some());
+        app.poll_agent(&ctx);
+        assert!(!app.agent_running() && app.agent.queue.len() == 1);
+        app.agent_apply();
+        app.poll_agent(&ctx);
+        wait(&mut app, &ctx);
+        assert_eq!(requests(&mut app).last().unwrap(), "after change");
+    }
+
+    #[test]
+    fn tb30_reference_pictures_are_checked_scaled_and_cleaned() {
+        use image::ImageFormat::{Jpeg, Png};
+        let wide = crate::agent_extras::prepare_reference(&picture(2000, 1000, Jpeg)).unwrap();
+        let out = image::load_from_memory_with_format(&wide, Png).unwrap();
+        assert_eq!((out.width(), out.height()), (1200, 600));
+        // A JPEG with an EXIF block comes out without it.
+        let mut with_exif = picture(8, 8, Jpeg);
+        let exif = b"Exif\0\0SECRET-PLACE";
+        let mut segment = vec![0xFF, 0xE1];
+        segment.extend((exif.len() as u16 + 2).to_be_bytes());
+        segment.extend(exif);
+        with_exif.splice(2..2, segment);
+        let clean = crate::agent_extras::prepare_reference(&with_exif).unwrap();
+        assert!(!clean.windows(6).any(|w| w == b"SECRET"));
+
+        let mut app = app();
+        reading_cli(&mut app, CliImageInput::ClaudeStream);
+        app.agent_attach("broken.png", b"not a picture");
+        assert_eq!(app.agent.notice, text::get("AGENT_IMAGE_BAD").replace("{name}", "broken.png"));
+        app.agent_attach("huge.png", &vec![0; 20 * 1024 * 1024 + 1]);
+        assert_eq!(app.agent.notice, text::get("AGENT_IMAGE_TOO_BIG").replace("{name}", "huge.png"));
+        app.agent_paste_picture(&egui::ColorImage::filled([4, 4], egui::Color32::RED));
+        for n in 0..3 {
+            app.agent_attach(&format!("{n}.png"), &picture(4, 4, Png));
+        }
+        assert_eq!(app.agent.references.len(), 3);
+        assert_eq!(app.agent.notice, text::get("AGENT_IMAGE_MAX"));
+    }
+
+    #[test]
+    fn tb31_an_ai_without_pictures_gets_none() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        reading_cli(&mut app, CliImageInput::None);
+        let seen = engine(&mut app, vec![], 1);
+        app.agent_attach("sketch.png", &picture(8, 8, image::ImageFormat::Png));
+        assert!(app.agent.references.is_empty());
+        assert_eq!(app.agent.notice, text::get("AGENT_IMAGES_UNREADABLE"));
+        // Attached first, then the AI was changed: nothing is sent.
+        reading_cli(&mut app, CliImageInput::ClaudeStream);
+        app.agent_attach("sketch.png", &picture(8, 8, image::ImageFormat::Png));
+        reading_cli(&mut app, CliImageInput::None);
+        send(&mut app, &ctx, "look");
+        assert!(!app.agent_running());
+        assert_eq!(app.agent.input, "look");
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn tb41_no_limit_by_default_and_a_user_limit_still_stops() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        assert_eq!(app.ai.config.session_token_limit, 0);
+        engine(&mut app, vec![Ok(SPACING)], 40_000);
+        send(&mut app, &ctx, "long work");
+        wait(&mut app, &ctx);
+        assert_eq!(app.agent_chat().last().unwrap().tokens, 80_000);
+        app.agent_discard();
+        app.ai.config.session_token_limit = 1000;
+        app.agent.input = "more".into();
+        app.agent_send(&ctx);
+        assert!(!app.agent_running());
+        assert_eq!(app.agent.notice, text::get("AI_TOKEN_LIMIT_REACHED"));
+    }
+
+    #[test]
+    fn suggestions_follow_what_is_open() {
+        let mut app = app();
+        app.stage.overview = true;
+        let font = app.agent_starters();
+        app.stage.overview = false;
+        app.agent_show(&["A".to_string()]);
+        let drawn = app.agent_starters();
+        app.set_glyph("A", Glyph { width: 500.0, ..Glyph::default() }).unwrap();
+        let empty = app.agent_starters();
+        assert!(drawn != font && empty != drawn && empty.iter().any(|s| s.contains('A')), "{empty:?}");
+        for starter in font.iter().chain(&drawn).chain(&empty) {
+            assert!(!starter.contains("{g}") && !starter.contains('('), "{starter}");
+        }
     }
 }

@@ -21,7 +21,7 @@ fn real_ai_reads_a_picture() {
     let glyph = Glyph { contours, width: 940.0, ..Glyph::default() };
     let png = to_base64(&render_glyph_png(&glyph, 1000, 800.0, -200.0, 384).unwrap());
     let started = std::time::Instant::now();
-    let (text, _) = run_cli_prompt_images(
+    let (text, ..) = run_cli_prompt_images(
         &cli,
         "How many black dots are in the picture? Answer with one digit only.",
         &[&png],

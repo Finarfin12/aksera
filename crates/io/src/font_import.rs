@@ -482,18 +482,10 @@ where
         }
     })?;
     std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
-    let tmp_name = format!(
-        ".tmp-aksera-import-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
-    let tmp_ufo = parent.join(tmp_name);
-    if tmp_ufo.exists() {
-        let _ = std::fs::remove_dir_all(&tmp_ufo);
-    }
+    let tmp_ufo = parent.join(format!(
+        ".tmp-aksera-import-{}",
+        crate::export::unique_suffix()
+    ));
 
     if let Err(e) = norad_font.save(&tmp_ufo) {
         let _ = std::fs::remove_dir_all(&tmp_ufo);

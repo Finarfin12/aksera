@@ -1517,6 +1517,7 @@ pub fn explain_prompt(en: bool, code: &str, count: usize, glyph_data: &str, deta
 pub fn tool_label_key(tool: &str) -> Option<&'static str> {
     match tool {
         "font_info" => Some("AI_ACT_FONT_INFO"),
+        "load_skill" => Some("AI_ACT_LOAD_SKILL"),
         "list_glyphs" => Some("AI_ACT_LIST_GLYPHS"),
         "get_glyph" => Some("AI_ACT_GET_GLYPH"),
         "render_glyph" => Some("AI_ACT_RENDER_GLYPH"),
@@ -1576,6 +1577,10 @@ fn effect_label(effect: &str, en: bool) -> &str {
 pub fn localized_tool_action_summary(tool: &str, args: &Value, en: bool) -> String {
     let base = localized_tool_label(tool, en);
     match tool {
+        "load_skill" => match args.get("name").and_then(Value::as_str) {
+            Some(name) => format!("{base} /{name}"),
+            None => base,
+        },
         "set_kerning" | "kern_to_distance" => {
             if let Some(n) = args.get("pairs").and_then(Value::as_array).map(|a| a.len()) {
                 format!("{base} ({})", count_label("AI_COUNT_PAIRS", n, en))

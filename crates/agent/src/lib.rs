@@ -1,6 +1,7 @@
 pub mod assistance;
 pub mod chat_agent;
 pub mod skills;
+pub mod user_skills;
 pub mod keyring_store;
 pub mod mcp_install;
 pub mod providers;

@@ -87,7 +87,7 @@ impl EditorApp{
 #[cfg(test)]mod tests{use super::*;#[test]fn t75_only_implemented_commands(){assert!(COMMANDS.iter().all(|c|c.stage<=2));assert!(!COMMANDS.iter().any(|c|["kerning","preview"].contains(&c.id)));assert!(COMMANDS.iter().any(|c|text::in_language(c.key,false).to_lowercase().contains("tengahkan")&&text::in_language(c.key,true).to_lowercase().contains("center")));let mut ids=std::collections::BTreeSet::new();assert!(COMMANDS.iter().all(|c|ids.insert(c.id)));assert!(!available(command("rename"),false));}}
 impl EditorApp{
  pub fn handle_shortcuts(&mut self,ctx:&egui::Context){
-  if self.stage.recovery||self.stage.preferences_open{return;}
+  if self.stage.recovery||self.stage.preferences_open||self.agent.skill_form.is_some(){return;}
   if ctx.input_mut(|i|i.consume_key(egui::Modifiers::COMMAND,egui::Key::K)){self.dispatch("commands");}
   if ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::F1)){self.dispatch("quickhelp");}
   if ctx.input_mut(|i|i.consume_key(egui::Modifiers::NONE,egui::Key::Escape)){if self.stage.tour_active{self.pause_tour(false);}self.stage.palette=false;self.stage.help=None;self.selection=None;self.active_contour=None;}

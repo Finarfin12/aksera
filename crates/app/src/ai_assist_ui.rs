@@ -169,6 +169,8 @@ impl EditorApp {
             .title_bar(false)
             .collapsible(false)
             .resizable(true)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.content_rect().center())
             .default_width(520.0)
             .show(ctx, |ui| {
                 if preferences::dialog_header(ui, title) {

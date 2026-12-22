@@ -1,5 +1,6 @@
 # 0.10.0, not yet released
 
+- **Temporary folder clash fixed (`crates/io/src/export.rs`, `font_import.rs`):** two font compilations starting at the same moment could get the same temporary folder, then overwrite and delete each other's files. Every temporary name now carries a per-process counter, and the compile folder must be new.
 - **Longer Agent turns (`crates/agent/src/chat_agent.rs`):** up to 24 steps in **Agent** and 8 in **Ask**. The last two steps ask the model to tidy up and answer. Three identical calls in a row with the same result stop the turn.
 - **Work at the step limit is kept (`chat_agent.rs`, `crates/app/src/agent_panel.rs`):** it is offered with **Apply** and **Discard**, also in **Automatic**. **Stop** and errors still leave no change.
 - **Step counter (`crates/app/src/agent_panel.rs`):** the panel shows "Step 5 of 24" while a turn runs.

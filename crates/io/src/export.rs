@@ -7,7 +7,7 @@ use font_editor_core::{
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreflightSeverity {
@@ -318,13 +318,28 @@ impl Drop for TempDirGuard {
     }
 }
 
-fn make_temp_dir(prefix: &str) -> Result<TempDirGuard, String> {
+/// A name part no other call in this process can get. The clock alone is not
+/// enough: two threads can read the same time.
+pub(crate) fn unique_suffix() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|e| format!("temp dir: {e}"))?;
+    format!(
+        "{}-{nanos}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn make_temp_dir(prefix: &str) -> Result<TempDirGuard, String> {
+    let root = std::env::temp_dir();
+    fs::create_dir_all(&root).map_err(|e| format!("temp dir: {e}"))?;
+    let dir = root.join(format!("{prefix}-{}", unique_suffix()));
+    // `create_dir`, not `create_dir_all`: an existing folder is an error, so two
+    // users of one folder can never happen silently.
+    fs::create_dir(&dir).map_err(|e| format!("temp dir: {e}"))?;
     Ok(TempDirGuard(dir))
 }
 
@@ -467,4 +482,34 @@ pub fn export_document(
         woff2_path,
         cancelled: false,
     })
+}
+
+#[cfg(test)]
+mod temp_dir_tests {
+    use super::*;
+
+    #[test]
+    fn folders_made_in_parallel_are_all_different() {
+        let threads = 32;
+        let start = std::sync::Barrier::new(threads);
+        let guards: Vec<TempDirGuard> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        (0..20)
+                            .map(|_| make_temp_dir("ZZTest-aksera-unique").unwrap())
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let paths: Vec<PathBuf> = guards.iter().map(|g| g.0.clone()).collect();
+        let unique: std::collections::HashSet<_> = paths.iter().collect();
+        assert_eq!(unique.len(), threads * 20);
+        assert!(paths.iter().all(|p| p.is_dir()));
+        drop(guards);
+        assert!(paths.iter().all(|p| !p.exists()));
+    }
 }

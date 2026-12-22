@@ -220,7 +220,7 @@ impl EditorApp {
     }
 
     /// Starting the programs can take seconds, so it never runs on the UI thread.
-    fn start_cli_detection(&mut self) {
+    pub(crate) fn start_cli_detection(&mut self) {
         let (tx, rx) = mpsc::channel();
         self.ai.cli_checked = true;
         self.ai.cli_rx = Some(rx);
@@ -1148,7 +1148,7 @@ impl EditorApp {
                 }
             }
         }
-        let steps_txt = text::get("AI_COUNT_STEPS").replace("{n}", &applied.to_string());
+        let steps_txt = count_label("AI_COUNT_STEPS", applied, text::english());
         let label = format!("AI: {steps_txt}");
         self.commit_ai_undo(before, &label);
     }
@@ -1551,7 +1551,24 @@ pub fn localized_tool_label(tool: &str, en: bool) -> String {
 }
 
 fn count_label(key: &str, n: usize, en: bool) -> String {
-    text::in_language(key, en).replace("{n}", &n.to_string())
+    let key = if n == 1 && key.starts_with("AI_COUNT_") { format!("{key}_ONE") } else { key.to_string() };
+    text::in_language(&key, en).replace("{n}", &n.to_string())
+}
+
+/// Style effect ids of transform_glyphs, worded as in the Style panel.
+fn effect_label(effect: &str, en: bool) -> &str {
+    let (english, indonesian) = match effect {
+        "weight" => ("Bolden / Thin", "Tebalkan / Tipiskan"),
+        "slant" => ("Slant", "Miringkan"),
+        "width" => ("Scale width", "Lebarkan / Sempitkan"),
+        "round_corners" => ("Round corners", "Bulatkan sudut"),
+        "outline" => ("Outline", "Outline"),
+        "shadow" => ("Shadow", "Bayangan"),
+        "ink_trap" => ("Ink trap", "Ink trap"),
+        "stroke_to_shape" => ("Stroke to shape", "Goresan jadi bentuk"),
+        _ => return effect,
+    };
+    if en { english } else { indonesian }
 }
 
 pub fn localized_tool_action_summary(tool: &str, args: &Value, en: bool) -> String {
@@ -1603,7 +1620,7 @@ pub fn localized_tool_action_summary(tool: &str, args: &Value, en: bool) -> Stri
             }
         }
         "transform_glyphs" => {
-            let eff = args.get("effect").and_then(Value::as_str).unwrap_or("");
+            let eff = effect_label(args.get("effect").and_then(Value::as_str).unwrap_or(""), en);
             if let Some(n) = args.get("glyphs").and_then(Value::as_array).map(|a| a.len()) {
                 format!("{base} ({eff}, {})", count_label("AI_COUNT_GLYPHS", n, en))
             } else {
@@ -1628,25 +1645,25 @@ pub fn localize_undo_label(label: &str, en: bool) -> String {
     if let Some(num_part) = rest.strip_prefix("set kerning on ") {
         let n = num_part.split_whitespace().next().unwrap_or("0");
         let base = localized_tool_label("set_kerning", en);
-        let cnt = text::in_language("AI_COUNT_PAIRS", en).replace("{n}", n);
+        let cnt = count_label("AI_COUNT_PAIRS", n.parse().unwrap_or(0), en);
         return format!("AI: {base} ({cnt})");
     }
     if let Some(num_part) = rest.strip_prefix("set spacing on ") {
         let n = num_part.split_whitespace().next().unwrap_or("0");
         let base = localized_tool_label("set_spacing", en);
-        let cnt = text::in_language("AI_COUNT_GLYPHS", en).replace("{n}", n);
+        let cnt = count_label("AI_COUNT_GLYPHS", n.parse().unwrap_or(0), en);
         return format!("AI: {base} ({cnt})");
     }
     if let Some(num_part) = rest.strip_prefix("auto-space ") {
         let n = num_part.split_whitespace().next().unwrap_or("0");
         let base = localized_tool_label("auto_space", en);
-        let cnt = text::in_language("AI_COUNT_GLYPHS", en).replace("{n}", n);
+        let cnt = count_label("AI_COUNT_GLYPHS", n.parse().unwrap_or(0), en);
         return format!("AI: {base} ({cnt})");
     }
     if let Some(num_part) = rest.strip_prefix("kern to distance on ") {
         let n = num_part.split_whitespace().next().unwrap_or("0");
         let base = localized_tool_label("kern_to_distance", en);
-        let cnt = text::in_language("AI_COUNT_PAIRS", en).replace("{n}", n);
+        let cnt = count_label("AI_COUNT_PAIRS", n.parse().unwrap_or(0), en);
         return format!("AI: {base} ({cnt})");
     }
     if rest.starts_with("add '") || rest.starts_with("remove '") {

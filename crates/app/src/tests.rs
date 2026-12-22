@@ -1950,6 +1950,9 @@ fn t228_no_ufo_term_in_any_user_visible_string_en_and_id() {
     for (name, src) in [
         ("io/font_import.rs", include_str!("../../io/src/font_import.rs")),
         ("agent/lib.rs", include_str!("../../agent/src/lib.rs")),
+        ("agent/chat_agent.rs", include_str!("../../agent/src/chat_agent.rs")),
+        ("agent/skills.rs", include_str!("../../agent/src/skills.rs")),
+        ("app/agent_panel.rs", include_str!("agent_panel.rs")),
     ] {
         let head = src.split("#[cfg(test)]").next().unwrap();
         for line in head.lines().filter(|l| l.contains('"') && !l.trim_start().starts_with("//")) {

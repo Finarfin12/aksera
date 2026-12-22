@@ -157,6 +157,29 @@ impl EditorApp {
         r.on_hover_text(format!("{} · {}",title,self.shortcut(c)))
     }
 
+    fn agent_rail_button(&mut self, ui: &mut egui::Ui) {
+        if self.bar_icon(ui, "toggle_agent").clicked() {
+            self.dispatch("toggle_agent");
+        }
+    }
+
+    fn agent_side(&mut self, ui: &mut egui::Ui) {
+        if !self.agent.open {
+            return;
+        }
+        let back = self.backdrop();
+        let r = egui::Panel::left("agent")
+            .default_size(agent_panel::AGENT_DEFAULT)
+            .size_range(agent_panel::AGENT_MIN..=agent_panel::AGENT_MAX)
+            .resizable(true)
+            .frame(egui::Frame::new().fill(back))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                self.agent_panel_ui(ui)
+            });
+        self.stage.sections.insert("agent", r.response.rect);
+    }
+
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             brand::mini_logo(ui, 18.0).on_hover_text(text::BRAND());
@@ -577,6 +600,13 @@ impl EditorApp {
         if layout.status {
             egui::Panel::bottom("status").exact_size(24.0).frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).fill(back)).show(ui, |ui| self.status_bar(ui));
         }
+        // Outside the drawing tab there is no tools rail, so the Agent button gets its own.
+        if !draw {
+            if layout.tools {
+                egui::Panel::left("agent-rail").exact_size(40.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::same(4)).fill(back)).show(ui, |ui| self.agent_rail_button(ui));
+            }
+            self.agent_side(ui);
+        }
         if self.stage.tab == 2 {
             self.spacing_workspace_ui(ui);
             if self.stage.settings.layout != before && !self.stage.tour_active { self.persist_settings(); }
@@ -591,8 +621,15 @@ impl EditorApp {
             });
         }
         if layout.tools && draw {
-            let r = egui::Panel::left("tools").exact_size(40.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::same(4)).fill(back)).show(ui, |ui| self.tool_bar(ui));
+            let r = egui::Panel::left("tools").exact_size(40.0).resizable(false).show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin::same(4)).fill(back)).show(ui, |ui| {
+                self.agent_rail_button(ui);
+                ui.separator();
+                self.tool_bar(ui)
+            });
             self.stage.sections.insert("toolbar", r.response.rect);
+        }
+        if draw {
+            self.agent_side(ui);
         }
         if layout.dock {
             let pointer_down = ui.ctx().input(|i| i.pointer.any_down());

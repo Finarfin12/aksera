@@ -479,6 +479,7 @@
   "AI_ACT_FIX_FINDINGS": "Perbaiki temuan",
   "AI_ACT_TRANSFORM_GLYPHS": "Ubah gaya glyph",
   "AI_ACT_CREATE_GLYPH": "Buat glyph baru",
+  "AI_ACT_SET_GLYPH_CONTOURS": "Gambar glyph",
   "AI_ACT_EXPLAIN_FINDING": "Jelaskan temuan",
   "EXPLAIN": "Jelaskan",
   "EXPLAIN_ASK_AI": "Tanya AI tentang glyph ini",

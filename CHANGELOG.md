@@ -1,3 +1,11 @@
+# 0.9.1, 2026-12-22
+
+- **Draw and redraw glyphs from a prompt (`crates/agent/src/lib.rs`, `chat_agent.rs`, `skills.rs`):** the new tool `set_glyph_contours` replaces the contours, and optionally the width, of one existing glyph as one undo step. Anchors stay, and a glyph built from components is refused. `match` reports the stem of a reference glyph next to the stem of the drawing. `/new-glyph` now reads related glyphs, creates the glyph when it is missing, and draws it.
+- **Every drawing is checked first (`crates/core/src/glyph_draft.rs`):** open, crossing, repeated and empty contours, coordinates beyond twice the UPM, and more than 2,000 points are refused with the place to correct. Accepted contours get whole-unit coordinates, points at extremes, and correct directions for outlines and holes. A shape is never repaired by guessing.
+- **Permissions:** the tool is a write tool, so Read only refuses it and the existing confirmation, undo and token limits apply.
+- **MCP:** the MCP server does not list the new tool; its tool names and contracts are unchanged.
+- **Tests:** 5 core tests, 2 agent tests and 1 app test for drawing, plus the ignored real-AI test `crates/agent/tests/real_ai_draw.rs`.
+
 # 0.9.0, 2026-12-22
 
 - **Agent panel (`crates/app/src/agent_panel.rs`, `crates/agent/src/chat_agent.rs`):** a side panel in the left rail (`Ctrl+J`, 280 to 480 px) with chat history, **Ask** and **Agent** modes, **Confirm** and **Automatic**, provider or model picker, and **Send/Stop**. Agent runs at most 8 steps on a private copy of the font and applies the result as one undo step; cancel, error, step limit, or a font edited in the meantime writes nothing. The font check score before and after comes from the same rules as the Check panel. `run_command` is not available to Agent.

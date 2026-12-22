@@ -7,7 +7,8 @@ pub mod providers;
 pub mod render;
 
 use font_editor_core::{
-    Glyph, KerningModel, auto_space_bearings, kern_to_gap,
+    Contour, Glyph, KerningModel, Node, Point, auto_space_bearings, kern_to_gap,
+    glyph_draft::{MAX_DRAFT_POINTS, prepare_draft, typical_stem},
     check::{RuleCode, Severity, check_font_unicodes, check_glyph, fix_finding},
     style::{StyleEffect, apply_style_effect},
 };
@@ -57,6 +58,7 @@ pub const A1_TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "fix_findings", is_write: true, pro_only: false, description: "Auto-fix check findings (C1-C8) by finding IDs or glyphs/codes (max 200 glyphs)." },
     ToolSpec { name: "transform_glyphs", is_write: true, pro_only: false, description: "Apply a style effect (weight, slant, width, round_corners; Pro: outline, shadow, ink_trap, stroke_to_shape) to up to 200 glyphs." },
     ToolSpec { name: "create_glyph", is_write: true, pro_only: false, description: "Create a new empty glyph with optional Unicode codepoint and advance width." },
+    ToolSpec { name: "set_glyph_contours", is_write: true, pro_only: false, description: "Draw or reshape one existing glyph: replaces all its contours (same shape as get_glyph; closed, no crossings, holes as separate contours) and optionally its width. Returns the stem thickness, and that of 'match' to compare with." },
 ];
 
 pub fn find_tool(name: &str) -> Option<&'static ToolSpec> {
@@ -220,6 +222,7 @@ pub fn execute_tool(
         "fix_findings" => run_fix_findings(host, &args),
         "transform_glyphs" => run_transform_glyphs(host, policy.pro, &args),
         "create_glyph" => run_create_glyph(host, &args),
+        "set_glyph_contours" => run_set_glyph_contours(host, &args),
         _ => Err(AgentError::new(AgentErrorKind::UnknownTool, format!("Unknown tool: {tool}"))),
     }
 }
@@ -1338,6 +1341,115 @@ fn run_create_glyph(host: &mut dyn FontHost, args: &Value) -> Result<ToolOutcome
     })
 }
 
+fn parse_draft_point(v: &Value, field: &str) -> Result<Point, AgentError> {
+    let coord = |k: &str| finite_f64(v.get(k).unwrap_or(&Value::Null), &format!("{field}.{k}"));
+    Ok(Point::new(coord("x")?, coord("y")?))
+}
+
+/// Reads `contours` in the shape `get_glyph` returns, so a reply can be edited and sent back.
+fn parse_draft_contours(args: &Value) -> Result<Vec<Contour>, AgentError> {
+    let list = args
+        .get("contours")
+        .and_then(Value::as_array)
+        .ok_or_else(|| inv("'contours' must be an array."))?;
+    let mut points = 0;
+    list.iter()
+        .enumerate()
+        .map(|(ci, c)| {
+            let nodes = c
+                .get("nodes")
+                .and_then(Value::as_array)
+                .ok_or_else(|| inv(format!("contours[{ci}].nodes must be an array.")))?;
+            points += nodes.len();
+            if points > MAX_DRAFT_POINTS {
+                return Err(inv(format!("At most {MAX_DRAFT_POINTS} points are allowed.")));
+            }
+            let nodes = nodes
+                .iter()
+                .enumerate()
+                .map(|(ni, n)| {
+                    let at = format!("contours[{ci}].nodes[{ni}]");
+                    let handle = |k: &str| match n.get(k) {
+                        None | Some(Value::Null) => Ok(None),
+                        Some(v) => parse_draft_point(v, &format!("{at}.{k}")).map(Some),
+                    };
+                    Ok(Node {
+                        p: parse_draft_point(n, &at)?,
+                        incoming: handle("incoming")?,
+                        outgoing: handle("outgoing")?,
+                        smooth: n.get("smooth").and_then(Value::as_bool).unwrap_or(false),
+                    })
+                })
+                .collect::<Result<Vec<_>, AgentError>>()?;
+            let closed = c.get("closed").and_then(Value::as_bool).unwrap_or(true);
+            Ok(Contour { nodes, closed })
+        })
+        .collect()
+}
+
+fn run_set_glyph_contours(host: &mut dyn FontHost, args: &Value) -> Result<ToolOutcome, AgentError> {
+    let name = resolve_glyph_name(host, args)?;
+    let not_found = |n: &str| AgentError::new(AgentErrorKind::NotFound, format!("Glyph '{n}' not found."));
+    let mut glyph = host.get_glyph(&name).ok_or_else(|| {
+        AgentError::new(AgentErrorKind::NotFound, format!("Glyph '{name}' not found. Create it with create_glyph first."))
+    })?;
+    if !glyph.components.is_empty() {
+        return Err(inv(format!(
+            "Glyph '{name}' is built from components. Edit the base glyph instead."
+        )));
+    }
+    let width = match args.get("width") {
+        None | Some(Value::Null) => glyph.width,
+        Some(v) => {
+            let w = finite_f64(v, "width")?;
+            if !(0.0..=4000.0).contains(&w) {
+                return Err(inv("width must be in 0..=4000."));
+            }
+            w.round()
+        }
+    };
+    let reference = match args.get("match").and_then(Value::as_str).map(str::trim) {
+        None | Some("") => None,
+        Some(r) => {
+            let mut chars = r.chars();
+            let by_char = match (chars.next(), chars.next()) {
+                (Some(ch), None) => host.resolve_char(ch),
+                _ => None,
+            };
+            let r = by_char.unwrap_or_else(|| r.to_string());
+            let stem = typical_stem(&host.get_resolved_glyph(&r).ok_or_else(|| not_found(&r))?);
+            Some(json!({ "glyph": r, "stem": stem }))
+        }
+    };
+    let contours = prepare_draft(parse_draft_contours(args)?, f64::from(host.font_meta().upm))
+        .map_err(|e| inv(format!("Drawing refused, {e}.")))?;
+
+    let changed = glyph.contours != contours || glyph.width != width;
+    glyph.contours = contours;
+    glyph.width = width;
+    let (left, right) = glyph.bearings();
+    let result = json!({
+        "name": name,
+        "width": width,
+        "left": left,
+        "right": right,
+        "contours": glyph.contours.len(),
+        "points": glyph.node_count(),
+        "stem": typical_stem(&glyph),
+        "match": reference,
+        "changed": changed,
+    });
+    let summary = format!("draw glyph '{name}'");
+    let undo_label = changed.then(|| format!("AI: {summary}"));
+    if let Some(label) = &undo_label {
+        let snap = host.begin_ai_undo();
+        host.set_glyph(&name, glyph)
+            .map_err(|e| AgentError::new(AgentErrorKind::Internal, e))?;
+        host.commit_ai_undo(snap, label);
+    }
+    Ok(ToolOutcome { result, summary, undo_label, changed })
+}
+
 #[allow(dead_code)]
 fn _keep_btree(_: BTreeMap<String, String>) {}
 
@@ -1387,6 +1499,69 @@ mod tests {
         fn run_ai_command(&mut self, id: &str) -> Result<String, String> { Ok(format!("ran {id}")) }
         fn begin_ai_undo(&mut self) -> Value { json!({}) }
         fn commit_ai_undo(&mut self, _snapshot: Value, label: &str) { self.undo_labels.push(label.to_string()); }
+    }
+
+    fn square(x0: f64, y0: f64, x1: f64, y1: f64) -> Value {
+        json!({ "closed": true, "nodes": [
+            {"x": x0, "y": y0}, {"x": x1, "y": y0}, {"x": x1, "y": y1}, {"x": x0, "y": y1}
+        ]})
+    }
+
+    #[test]
+    fn set_glyph_contours_draws_in_one_undo_and_keeps_anchors() {
+        let mut host = MockHost::new();
+        let args = json!({
+            "char": "A",
+            "width": 620,
+            "match": "n",
+            "contours": [square(50.0, 0.0, 570.0, 700.0), square(150.0, 100.0, 470.0, 600.0)],
+        });
+        let out = execute_tool(&mut host, &pol(PermissionLevel::AutoPro), "set_glyph_contours", args.clone()).unwrap();
+        assert!(out.changed);
+        assert_eq!(host.undo_labels, ["AI: draw glyph 'A'"]);
+        assert_eq!(out.result["stem"], 100.0);
+        assert_eq!(out.result["match"], json!({"glyph": "n", "stem": 380.0}));
+        let g = &host.glyphs["A"];
+        assert_eq!((g.contours.len(), g.width, g.anchors.len()), (2, 620.0, 1));
+        assert!(font_editor_core::boolean::check_winding_ok(&g.contours));
+
+        // What get_glyph returns can be sent straight back, and the same drawing is no edit.
+        let read = execute_tool(&mut host, &pol(PermissionLevel::AutoPro), "get_glyph", json!({"name": "A"})).unwrap();
+        let same = json!({"name": "A", "contours": read.result["contours"]});
+        let again = execute_tool(&mut host, &pol(PermissionLevel::AutoPro), "set_glyph_contours", same).unwrap();
+        assert!(!again.changed && again.undo_label.is_none());
+        assert_eq!(host.undo_labels.len(), 1);
+    }
+
+    #[test]
+    fn set_glyph_contours_refuses_bad_input_without_touching_the_font() {
+        let mut host = MockHost::new();
+        let mut composite = Glyph::default();
+        composite.components.push(font_editor_core::Component { base: "A".into(), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] });
+        host.glyphs.insert("Aacute".into(), composite);
+        let before = host.glyphs.clone();
+        let ok = square(0.0, 0.0, 300.0, 300.0);
+        let crossing = json!({"nodes": [{"x": 0, "y": 0}, {"x": 400, "y": 400}, {"x": 400, "y": 0}, {"x": 0, "y": 400}]});
+        let cases = [
+            (json!({"name": "A"}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": []}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": [{"points": []}]}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": [{"nodes": [{"x": "1", "y": 0}]}]}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": [crossing]}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": [square(0.0, 0.0, 9000.0, 10.0)]}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": [ok], "width": -5}), AgentErrorKind::InvalidInput),
+            (json!({"name": "A", "contours": [ok], "match": "missing"}), AgentErrorKind::NotFound),
+            (json!({"name": "Aacute", "contours": [ok]}), AgentErrorKind::InvalidInput),
+            (json!({"name": "S", "contours": [ok]}), AgentErrorKind::NotFound),
+        ];
+        for (args, kind) in cases {
+            let err = execute_tool(&mut host, &pol(PermissionLevel::AutoPro), "set_glyph_contours", args.clone()).unwrap_err();
+            assert_eq!(err.kind, kind, "{args}: {err}");
+        }
+        let err = execute_tool(&mut host, &pol(PermissionLevel::ReadOnly), "set_glyph_contours", json!({"name": "A", "contours": [ok]})).unwrap_err();
+        assert_eq!(err.kind, AgentErrorKind::PermissionDenied);
+        assert_eq!(host.glyphs, before);
+        assert!(host.undo_labels.is_empty());
     }
 
     fn pol(permission: PermissionLevel) -> ExecutionPolicy {

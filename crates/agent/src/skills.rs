@@ -69,10 +69,10 @@ pub static SKILLS: [AgentSkill; 6] = [
         slash_id: "/buat-glyph",
         title_en: "New glyph",
         title_id: "Buat glyph",
-        summary_en: "Prepare an empty glyph with its width and code",
-        summary_id: "Siapkan glyph kosong beserta lebar dan kodenya",
+        summary_en: "Create or redraw a glyph in the style of the font",
+        summary_id: "Buat atau gambar ulang glyph mengikuti gaya font",
         allowed_modes: AGENT_ONLY,
-        prompt_template: "Use create_glyph to prepare the empty glyph with a sensible width. Drawing contours is not available yet, so say that the shape still has to be drawn.",
+        prompt_template: "Read one or two related glyphs with get_glyph and get_spacing to learn the stroke weight, contrast, heights and overshoot. Use create_glyph only when the glyph does not exist, then draw it with set_glyph_contours, passing the reference glyph as match. Compare the returned stem with match.stem and redraw when they differ by more than about 10 percent. Finish with run_checks on the glyph. In flagged, ask the user to look at the shape on the canvas.",
     },
     AgentSkill {
         id: "release",

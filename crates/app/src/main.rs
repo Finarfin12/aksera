@@ -30,6 +30,7 @@ mod import_ui;
 mod updater;
 mod update_ui;
 mod agent_panel;
+mod agent_skills_ui;
 #[cfg(test)] mod tests;
 use std::collections::BTreeMap;
 
@@ -565,7 +566,7 @@ impl eframe::App for EditorApp {
         self.handle_shortcuts(&ctx);
         if self.pending.is_some()||self.update.pending_installer.is_some()||self.stage.preferences_open||self.stage.recovery {ui.disable();}
         self.sync_tabs();self.shell(ui,frame);
-        self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.ai_assist_ui(&ctx);self.ai_p2_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        self.preferences_ui(&ctx);self.command_overlays(&ctx);self.project_popups(&ctx);self.ai_permission_ui(&ctx);self.ai_activity_ui(&ctx);self.ai_tutor_ui(&ctx);self.ai_critique_ui(&ctx);self.ai_assist_ui(&ctx);self.ai_p2_ui(&ctx);self.export_ui(&ctx);self.draw_photo_dialogs(&ctx);self.draw_import_dialogs(&ctx);self.agent_skill_dialog_ui(&ctx);self.update_install_confirm_ui(&ctx);self.tour_tick();self.tour_ui(&ctx);if self.stage.save_requested{self.stage.save_requested=false;self.request(Pending::Save);ctx.request_repaint();}self.autosave_tick();ctx.request_repaint_after(std::time::Duration::from_secs(1));
         #[cfg(any(debug_assertions,feature="qa"))]
         if !self.was_dragging && self.qa_path.is_some() {self.write_qa();}
         if let Some(op)=self.pending {egui::Window::new(text::CONFIRM()).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER,Vec2::ZERO).show(&ctx,|ui| {ui.label(if matches!(op,Pending::Save){text::REPLACE()}else if matches!(op,Pending::Clear){text::CLEAR_CONFIRM()}else{text::DISCARD()});ui.horizontal(|ui|{if ui.button(text::YES()).clicked(){self.pending=None;if matches!(op,Pending::Quit){self.stage.info=stage2::Info::load(&self.document);self.stage.metadata_dirty=false;self.clear_recovery();self.saved=self.glyph.clone();for b in self.buffers.values_mut(){b.saved=b.glyph.clone();}ctx.send_viewport_cmd(egui::ViewportCommand::Close);}else{self.confirm_pending(op);}}if ui.button(text::CANCEL()).clicked(){self.cancel_pending();}});});}

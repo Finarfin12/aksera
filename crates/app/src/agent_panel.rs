@@ -8,8 +8,10 @@ use font_editor_agent::chat_agent::{
     run_turn,
 };
 use font_editor_agent::skills::{
-    SKILLS, active_token, complete_token, mention_candidates, skill_candidates,
+    SKILLS, active_token, complete_token, mention_candidates, skill_candidates, split_skill,
 };
+use crate::agent_skills_ui::SkillForm;
+use font_editor_agent::user_skills::UserSkill;
 use font_editor_agent::providers::{AiEngineMode, CliImageInput, run_cli_prompt_images, send_byok_prompt_images};
 use font_editor_core::KerningModel;
 use font_editor_agent::{
@@ -117,6 +119,10 @@ pub(crate) struct AgentState {
     pub chats: HashMap<String, Chats>,
     pub highlight: BTreeSet<String>,
     pub notice: String,
+    pub(crate) skills: Vec<UserSkill>,
+    /// The folder the skills were read from.
+    pub(crate) skills_folder: Option<std::path::PathBuf>,
+    pub(crate) skill_form: Option<SkillForm>,
     running: Option<Running>,
     stopped: Vec<mpsc::Receiver<Event>>,
     pending: Option<Pending>,
@@ -133,6 +139,9 @@ impl Default for AgentState {
             chats: HashMap::new(),
             highlight: BTreeSet::new(),
             notice: String::new(),
+            skills: Vec::new(),
+            skills_folder: None,
+            skill_form: None,
             running: None,
             stopped: Vec::new(),
             pending: None,
@@ -152,6 +161,14 @@ fn step_of(now: usize, limit: usize) -> String {
 
 fn step_line(step: &ToolStep) -> String {
     crate::ai_ui::localized_tool_action_summary(&step.tool, &step.args, text::english())
+}
+
+/// A long summary stays on one line in a list.
+fn short(text: &str) -> String {
+    match text.char_indices().nth(44) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 fn count_text(key: &str, n: usize) -> String {
@@ -296,6 +313,7 @@ impl EditorApp {
         }
         self.agent_discard();
         self.agent.notice.clear();
+        self.agent_skills_refresh(false);
         // Earlier (request, reply) pairs of this chat.
         let history: Vec<(String, String)> = self
             .agent_chat()
@@ -309,11 +327,15 @@ impl EditorApp {
             history,
             english: text::english(),
             pro: self.stage.settings.pro,
-            ui_blocked: self.stage.tour_active || self.stage.preferences_open || self.stage.help.is_some(),
+            ui_blocked: self.stage.tour_active
+                || self.stage.preferences_open
+                || self.stage.help.is_some()
+                || self.agent.skill_form.is_some(),
             tokens_used: self.ai.tokens_used_session,
             token_limit: self.ai.config.session_token_limit,
             reads_images: self.agent_reads_images(),
             review: self.stage.settings.preferences.agent_review,
+            skills: self.agent.skills.clone(),
         };
         let source = StagingFont::capture(self);
         let project = self.path.clone();
@@ -534,6 +556,7 @@ impl EditorApp {
     }
 
     pub(crate) fn agent_panel_ui(&mut self, ui: &mut egui::Ui) {
+        self.agent_skills_refresh(false);
         let back = self.backdrop();
         egui::Panel::top("agent-head")
             .frame(egui::Frame::new().inner_margin(egui::Margin::same(6)).fill(back))
@@ -577,19 +600,53 @@ impl EditorApp {
                     }
                 });
                 label(&settings.response, "AGENT_SETTINGS");
+                let mut open = None;
                 let skills = ui.menu_button("/", |ui| {
+                    let mut chosen = None;
                     for skill in &SKILLS {
                         let name = format!("{}  {}", skill.slash(text::english()), if text::english() { skill.title_en } else { skill.title_id });
                         let hint = if text::english() { skill.summary_en } else { skill.summary_id };
                         let allowed = skill.allowed_modes.contains(&self.agent.mode);
                         if ui.add_enabled(allowed, egui::Button::new(name)).on_hover_text(hint).clicked() {
-                            let rest = font_editor_agent::skills::split_skill(&self.agent.input).1.to_string();
-                            self.agent.input = format!("{} {rest}", skill.slash(text::english()));
+                            chosen = Some(skill.slash(text::english()).to_string());
                             ui.close();
                         }
                     }
+                    if !self.agent.skills.is_empty() {
+                        ui.separator();
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            for skill in &self.agent.skills {
+                                ui.horizontal(|ui| {
+                                    let name = format!("/{}  {}", skill.name, short(&skill.summary));
+                                    if ui.button(name).on_hover_text(&skill.summary).clicked() {
+                                        chosen = Some(format!("/{}", skill.name));
+                                        ui.close();
+                                    }
+                                    let hint = text::get("AGENT_SKILL_EDIT_NAMED").replace("{name}", &skill.name);
+                                    let edit = ui.button(ico::PENCIL_SIMPLE).on_hover_text(&hint);
+                                    edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &hint));
+                                    if edit.clicked() {
+                                        open = Some(Some(skill.name.clone()));
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        });
+                    }
+                    ui.separator();
+                    if ui.button(text::get("AGENT_SKILL_NEW")).clicked() {
+                        open = Some(None);
+                        ui.close();
+                    }
+                    if let Some(slash) = chosen {
+                        let rest = split_skill(&self.agent.input, &self.agent.skills).1.to_string();
+                        self.agent.input = format!("{slash} {rest}");
+                    }
                 });
                 label(&skills.response, "AGENT_SKILLS");
+                if let Some(name) = open {
+                    self.agent_skill_open(name.as_deref());
+                }
                 let history = ui.menu_button(ico::CLOCK_COUNTER_CLOCKWISE, |ui| {
                     let Some(chats) = self.agent.chats.get_mut(&self.path) else {
                         ui.weak(text::get("AGENT_NO_HISTORY"));
@@ -712,12 +769,12 @@ impl EditorApp {
                     .map(|c| (c.clone(), c))
                     .collect()
             }
-            Some(('/', query)) => skill_candidates(query, self.agent.mode)
+            Some(('/', query)) => skill_candidates(query, self.agent.mode, &self.agent.skills)
                 .into_iter()
                 .map(|s| {
-                    let title = if text::english() { s.title_en } else { s.title_id };
                     let slash = s.slash(text::english());
-                    (slash.to_string(), format!("{slash}  {title}"))
+                    let shown = format!("{slash}  {}", short(s.title(text::english())));
+                    (slash, shown)
                 })
                 .collect(),
             _ => Vec::new(),
@@ -752,10 +809,14 @@ impl EditorApp {
                 send = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
             });
         }
-        for (value, shown) in &suggestions {
-            if ui.selectable_label(false, shown).clicked() {
-                chosen = Some(value.clone());
-            }
+        if !suggestions.is_empty() {
+            egui::ScrollArea::vertical().id_salt("agent-suggestions").max_height(160.0).show(ui, |ui| {
+                for (value, shown) in &suggestions {
+                    if ui.selectable_label(false, shown).clicked() {
+                        chosen = Some(value.clone());
+                    }
+                }
+            });
         }
         ui.add(
             egui::TextEdit::multiline(&mut self.agent.input)

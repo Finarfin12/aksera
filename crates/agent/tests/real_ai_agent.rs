@@ -112,6 +112,7 @@ fn turn(
         token_limit: 0,
         reads_images: false,
         review: false,
+        skills: Vec::new(),
     };
     out.push_str(&format!("\n== {mode:?}: {prompt}\n"));
     let outcome = run_turn(

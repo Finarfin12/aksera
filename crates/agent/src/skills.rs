@@ -2,6 +2,7 @@
 //! prompt template, never a program, path or shell command.
 
 use crate::chat_agent::AgentMode;
+use crate::user_skills::UserSkill;
 
 pub struct AgentSkill {
     pub id: &'static str,
@@ -94,11 +95,40 @@ impl AgentSkill {
     }
 }
 
+/// A built-in skill or one the user wrote.
+#[derive(Clone, Copy)]
+pub enum SkillRef<'a> {
+    BuiltIn(&'static AgentSkill),
+    User(&'a UserSkill),
+}
+
+impl<'a> SkillRef<'a> {
+    pub fn slash(self, english: bool) -> String {
+        match self {
+            Self::BuiltIn(s) => s.slash(english).to_string(),
+            Self::User(s) => format!("/{}", s.name),
+        }
+    }
+
+    /// The words shown beside the command. A user skill has its summary only.
+    pub fn title(self, english: bool) -> &'a str {
+        match self {
+            Self::BuiltIn(s) => if english { s.title_en } else { s.title_id },
+            Self::User(s) => &s.summary,
+        }
+    }
+}
+
 /// The skill a message starts with, and the rest of the message.
-pub fn split_skill(text: &str) -> (Option<&'static AgentSkill>, &str) {
+pub fn split_skill<'t, 'u>(text: &'t str, user: &'u [UserSkill]) -> (Option<SkillRef<'u>>, &'t str) {
     let trimmed = text.trim();
     let (head, rest) = trimmed.split_once(char::is_whitespace).unwrap_or((trimmed, ""));
-    match SKILLS.iter().find(|s| s.slash_en == head || s.slash_id == head) {
+    let skill = SKILLS
+        .iter()
+        .find(|s| s.slash_en == head || s.slash_id == head)
+        .map(SkillRef::BuiltIn)
+        .or_else(|| user.iter().find(|s| head.strip_prefix('/') == Some(s.name.as_str())).map(SkillRef::User));
+    match skill {
         Some(skill) => (Some(skill), rest.trim()),
         None => (None, trimmed),
     }
@@ -141,7 +171,7 @@ pub fn mention_candidates(query: &str, glyphs: &[String], groups: &[String], lim
         .collect()
 }
 
-pub fn skill_candidates(query: &str, mode: AgentMode) -> Vec<&'static AgentSkill> {
+pub fn skill_candidates<'a>(query: &str, mode: AgentMode, user: &'a [UserSkill]) -> Vec<SkillRef<'a>> {
     let needle = query.to_lowercase();
     SKILLS
         .iter()
@@ -152,12 +182,25 @@ pub fn skill_candidates(query: &str, mode: AgentMode) -> Vec<&'static AgentSkill
                 || s.title_en.to_lowercase().contains(&needle)
                 || s.title_id.to_lowercase().contains(&needle)
         })
+        .map(SkillRef::BuiltIn)
+        .chain(
+            user.iter()
+                .filter(|s| s.name.starts_with(&needle) || s.summary.to_lowercase().contains(&needle))
+                .map(SkillRef::User),
+        )
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn id_of(skill: Option<SkillRef>) -> Option<&'static str> {
+        match skill {
+            Some(SkillRef::BuiltIn(s)) => Some(s.id),
+            _ => None,
+        }
+    }
 
     #[test]
     fn ta05_skills_have_both_languages_unique_ids_and_no_paths() {
@@ -167,7 +210,7 @@ mod tests {
             assert!(ids.insert(s.id), "duplicate {}", s.id);
             for name in [s.slash_en, s.slash_id] {
                 assert!(slashes.insert(name), "duplicate {name}");
-                assert_eq!(split_skill(name).0.map(|f| f.id), Some(s.id));
+                assert_eq!(id_of(split_skill(name, &[]).0), Some(s.id));
             }
             for t in [s.title_en, s.title_id, s.summary_en, s.summary_id, s.prompt_template] {
                 assert!(!t.trim().is_empty());
@@ -195,13 +238,18 @@ mod tests {
         assert!(mention_candidates("upp", &glyphs, &groups, 8).contains(&"@uppercase".to_string()));
         assert!(mention_candidates("dig", &glyphs, &groups, 8).contains(&"@digits".to_string()));
         assert!(mention_candidates("kern1", &glyphs, &groups, 8).contains(&"@public.kern1.O".to_string()));
-        assert_eq!(skill_candidates("rap", AgentMode::Agent)[0].slash_id, "/rapikan-spasi");
-        assert_eq!(skill_candidates("tidy-s", AgentMode::Agent)[0].id, "spacing");
-        assert_eq!(skill_candidates("", AgentMode::Agent).len(), 6);
-        assert_eq!(skill_candidates("", AgentMode::Ask).len(), 4);
+        assert_eq!(skill_candidates("rap", AgentMode::Agent, &[])[0].slash(false), "/rapikan-spasi");
+        assert_eq!(id_of(Some(skill_candidates("tidy-s", AgentMode::Agent, &[])[0])), Some("spacing"));
+        assert_eq!(skill_candidates("", AgentMode::Agent, &[]).len(), 6);
+        assert_eq!(skill_candidates("", AgentMode::Ask, &[]).len(), 4);
+        let own = [UserSkill { name: "angka".into(), summary: "Lebar digit".into(), instructions: "x".into() }];
+        assert_eq!(skill_candidates("", AgentMode::Ask, &own).len(), 5);
+        assert_eq!(skill_candidates("digit", AgentMode::Ask, &own)[0].slash(true), "/angka");
+        assert!(matches!(split_skill("/angka @A", &own), (Some(SkillRef::User(_)), "@A")));
+        assert!(split_skill("angka @A", &own).0.is_none());
         assert_eq!(complete_token("fix @A", "@Aacute"), "fix @Aacute ");
         assert_eq!(complete_token("/rap", "/rapikan-spasi"), "/rapikan-spasi ");
-        assert_eq!(split_skill("/cek-kualitas @A").0.map(|s| s.id), Some("quality_check"));
-        assert_eq!(split_skill("/cek-kualitas @A").1, "@A");
+        assert_eq!(id_of(split_skill("/cek-kualitas @A", &[]).0), Some("quality_check"));
+        assert_eq!(split_skill("/cek-kualitas @A", &[]).1, "@A");
     }
 }

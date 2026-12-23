@@ -220,6 +220,7 @@ impl EditorApp {
                                 self.run_installer_and_close(ctx, &installer_path);
                             }
                             Err(e) => {
+                                self.agent_follow_save(&previous, false);
                                 self.update.pending_installer = None;
                                 self.fail(e);
                             }

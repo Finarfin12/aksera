@@ -437,7 +437,7 @@ pub(crate) fn agent_reply(
     }
     if let Some(proposal) = &m.proposal {
         let mut merged = brief.clone();
-        merged.fill((**proposal).clone());
+        merged.adopt((**proposal).clone());
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.strong(text::get("BRIEF_SUGGESTION"));

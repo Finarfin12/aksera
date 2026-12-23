@@ -67,6 +67,21 @@ impl FontBrief {
         }
     }
 
+    /// Takes over every column a suggestion fills; the others stay as the user left them.
+    pub fn adopt(&mut self, proposal: Self) {
+        for (mine, theirs) in [
+            (&mut self.style, &proposal.style),
+            (&mut self.usage, &proposal.usage),
+            (&mut self.terminals, &proposal.terminals),
+            (&mut self.notes, &proposal.notes),
+        ] {
+            if !theirs.trim().is_empty() {
+                *mine = theirs.clone();
+            }
+        }
+        self.fill(proposal);
+    }
+
     /// The text that joins every request of this project; empty for an empty brief.
     pub fn to_prompt(&self) -> String {
         let number = |n: Option<f64>| n.map(|n| n.to_string()).unwrap_or_default();
@@ -186,6 +201,27 @@ mod tests {
         let long = FontBrief { notes: "é".repeat(9000), ..FontBrief::default() }.to_prompt();
         assert_eq!(long.chars().count(), BRIEF_LIMIT);
         assert!(long.ends_with("é…\n"));
+    }
+
+    #[test]
+    fn tb34_a_kept_suggestion_brings_its_words_and_leaves_empty_columns_alone() {
+        let mut brief = FontBrief { usage: "Books".into(), notes: "Old".into(), stem: Some(70.0), ..FontBrief::default() };
+        brief.adopt(FontBrief {
+            style: "Friendly".into(),
+            terminals: "Round".into(),
+            notes: "New".into(),
+            contrast: Some(1.2),
+            ..FontBrief::default()
+        });
+        assert_eq!(brief, FontBrief {
+            style: "Friendly".into(),
+            usage: "Books".into(),
+            stem: Some(70.0),
+            contrast: Some(1.2),
+            terminals: "Round".into(),
+            notes: "New".into(),
+            ..FontBrief::default()
+        });
     }
 
     #[test]

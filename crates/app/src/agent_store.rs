@@ -736,6 +736,19 @@ mod tests {
     }
 
     #[test]
+    fn tb34_reviewing_a_suggestion_shows_its_words_and_saves_nothing_yet() {
+        let mut s = setup("suggestion");
+        s.app.agent_brief_keep(FontBrief { usage: "ZZTest books".into(), ..FontBrief::default() });
+        s.app.agent_brief_open(Some(brief()));
+        let form = s.app.agent.brief_form.as_ref().unwrap();
+        assert_eq!((form.style.as_str(), form.usage.as_str(), form.stem.as_str()), ("ZZTest grotesque", "ZZTest books", "80"));
+        assert!(s.app.agent_brief().style.is_empty());
+        s.app.agent_brief_save();
+        assert_eq!(s.app.agent_brief(), FontBrief { usage: "ZZTest books".into(), ..brief() });
+        assert!(file(&s.app).contains("ZZTest grotesque"));
+    }
+
+    #[test]
     fn one_project_has_one_file_name() {
         assert_eq!(fingerprint("C:\\Fonts\\A.ufo"), fingerprint(" C:/Fonts/A.ufo/ "));
         assert_ne!(fingerprint("C:/Fonts/A.ufo"), fingerprint("C:/Fonts/B.ufo"));

@@ -90,7 +90,7 @@ impl EditorApp {
         self.agent_load();
         let mut brief = self.agent_brief();
         if let Some(proposal) = proposal {
-            brief.fill(proposal);
+            brief.adopt(proposal);
         }
         self.agent.brief_form = Some(BriefForm::new(self.path.clone(), &brief));
     }

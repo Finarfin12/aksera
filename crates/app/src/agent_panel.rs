@@ -956,7 +956,7 @@ impl EditorApp {
         }
         if let Some(proposal) = keep {
             let mut brief = brief;
-            brief.fill(*proposal);
+            brief.adopt(*proposal);
             self.agent_brief_keep(brief);
         }
         if let Some(proposal) = review {

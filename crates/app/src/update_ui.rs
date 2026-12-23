@@ -209,15 +209,18 @@ impl EditorApp {
                         if self.path.trim().is_empty() && !self.native_dialog(true) {
                             return;
                         }
+                        let previous = self.path.clone();
                         if let Some(next) = self.stage.next_path.take() {
                             self.path = next;
                         }
                         match self.save_all() {
                             Ok(()) => {
+                                self.agent_follow_save(&previous, true);
                                 self.update.pending_installer = None;
                                 self.run_installer_and_close(ctx, &installer_path);
                             }
                             Err(e) => {
+                                self.agent_follow_save(&previous, false);
                                 self.update.pending_installer = None;
                                 self.fail(e);
                             }

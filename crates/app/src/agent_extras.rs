@@ -7,6 +7,8 @@ use font_editor_agent::FontHost as _;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{AgentMode, AskImage, ReviewState, ToolStep};
 use std::sync::{Arc, OnceLock};
+use crate::agent_brief_ui::brief_lines;
+use font_editor_agent::font_brief::FontBrief;
 
 pub(crate) const QUEUE_MAX: usize = 5;
 pub(crate) const REFERENCE_MAX: usize = 3;
@@ -74,6 +76,8 @@ pub(crate) struct Queued {
 pub(crate) enum ReplyAction {
     Show(String),
     Retry,
+    SaveBrief(Box<FontBrief>),
+    ReviewBrief(Box<FontBrief>),
 }
 
 /// Reads a PNG or JPG, turns it upright, scales it down and writes it again as a plain PNG.
@@ -216,6 +220,7 @@ impl EditorApp {
 
     /// The chat requests go to now.
     fn agent_here(&mut self) -> (String, usize) {
+        self.agent_load();
         let project = self.path.clone();
         let chats = self.agent.chats.entry(project.clone()).or_default();
         if chats.list.is_empty() {
@@ -274,6 +279,16 @@ impl EditorApp {
         }
     }
 
+    /// Let the held requests of the open chat run again. Other chats stay held.
+    pub(crate) fn agent_resume_queue(&mut self) {
+        let Some(chat) = self.agent.chats.get(&self.path).map(|c| c.current) else {
+            return;
+        };
+        for q in self.agent.queue.iter_mut().filter(|q| q.project == self.path && q.chat == chat) {
+            q.held = false;
+        }
+    }
+
     pub(crate) fn agent_queue_list(&mut self, ui: &mut egui::Ui) {
         let mine: Vec<usize> = (0..self.agent.queue.len())
             .filter(|&i| self.is_here(&self.agent.queue[i].project, self.agent.queue[i].chat))
@@ -306,9 +321,7 @@ impl EditorApp {
             self.agent.queue.remove(i);
         }
         if resume {
-            for q in &mut self.agent.queue {
-                q.held = false;
-            }
+            self.agent_resume_queue();
         }
     }
 
@@ -401,7 +414,13 @@ fn review_note(review: ReviewState) -> Option<&'static str> {
 }
 
 /// One finished reply of the agent.
-pub(crate) fn agent_reply(ui: &mut egui::Ui, m: &Message, glyphs: &[String], busy: bool) -> Option<ReplyAction> {
+pub(crate) fn agent_reply(
+    ui: &mut egui::Ui,
+    m: &Message,
+    glyphs: &[String],
+    brief: &FontBrief,
+    busy: bool,
+) -> Option<ReplyAction> {
     let mut action = agent_cards(ui, &m.cards, glyphs).map(ReplyAction::Show);
     ui.label(&m.text);
     if let Some(key) = review_note(m.review) {
@@ -415,6 +434,29 @@ pub(crate) fn agent_reply(ui: &mut egui::Ui, m: &Message, glyphs: &[String], bus
         for line in &m.flagged {
             ui.label(format!("• {line}"));
         }
+    }
+    if let Some(proposal) = &m.proposal {
+        let mut merged = brief.clone();
+        merged.adopt((**proposal).clone());
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.strong(text::get("BRIEF_SUGGESTION"));
+            for (key, value) in brief_lines(proposal) {
+                ui.label(format!("{}: {value}", text::get(key)));
+            }
+            if merged == *brief {
+                ui.weak(text::get("BRIEF_SAVED"));
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(text::get("BRIEF_SAVE")).clicked() {
+                    action = Some(ReplyAction::SaveBrief(proposal.clone()));
+                }
+                if ui.button(text::get("BRIEF_REVIEW")).clicked() {
+                    action = Some(ReplyAction::ReviewBrief(proposal.clone()));
+                }
+            });
+        });
     }
     let state = match m.state {
         crate::agent_panel::ChangeState::Undone => Some("AGENT_STATE_UNDONE"),

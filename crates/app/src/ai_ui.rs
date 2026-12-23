@@ -1528,6 +1528,7 @@ pub fn tool_label_key(tool: &str) -> Option<&'static str> {
     match tool {
         "font_info" => Some("AI_ACT_FONT_INFO"),
         "load_skill" => Some("AI_ACT_LOAD_SKILL"),
+        "propose_brief" => Some("AI_ACT_PROPOSE_BRIEF"),
         "list_glyphs" => Some("AI_ACT_LIST_GLYPHS"),
         "get_glyph" => Some("AI_ACT_GET_GLYPH"),
         "render_glyph" => Some("AI_ACT_RENDER_GLYPH"),

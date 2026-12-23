@@ -287,7 +287,7 @@ mod check_ignore_tests {
 
     #[test]
     fn t151_check_ignore_persists_in_ufo_lib() {
-        let dir = std::env::temp_dir().join("ZZTest-Aksera-t151.ufo");
+        let dir = std::env::temp_dir().join(format!("ZZTest-Aksera-t151-{}.ufo", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut doc = Document::default();
         doc.ensure_char('o');

@@ -24,9 +24,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
-pub(crate) const AGENT_MIN: f32 = 280.0;
+pub(crate) const AGENT_MIN: f32 = 240.0;
 pub(crate) const AGENT_MAX: f32 = 480.0;
-pub(crate) const AGENT_DEFAULT: f32 = 340.0;
+pub(crate) const AGENT_DEFAULT: f32 = 260.0;
 const COMPOSER_ID: &str = "agent-composer-input";
 
 /// One model call: the request to (answer, tokens).
@@ -158,6 +158,7 @@ pub(crate) struct AgentState {
     stopped: Vec<mpsc::Receiver<Event>>,
     /// Shared with the running turn's AI call; see `Message::estimated`.
     estimated: Arc<AtomicBool>,
+    pub(crate) examples: crate::agent_examples::ExampleState,
     pub(crate) pending: Option<Pending>,
     applied: Option<Applied>,
 }
@@ -183,6 +184,7 @@ impl Default for AgentState {
             running: None,
             stopped: Vec::new(),
             estimated: Arc::default(),
+            examples: Default::default(),
             pending: None,
             applied: None,
         }
@@ -765,10 +767,53 @@ impl EditorApp {
         ui.horizontal(|ui| {
             ui.strong(text::get("AGENT"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icon(ui, ico::X, "AGENT_CLOSE").clicked() {
-                    self.agent.open = false;
-                }
-                let settings = ui.menu_button(ico::GEAR, |ui| {
+                flat(ui);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let mut open = None;
+                let more = ui.menu_button(ico::DOTS_THREE, |ui| {
+                    ui.menu_button(text::get("AGENT_SKILLS"), |ui| {
+                        let mut chosen = None;
+                        for skill in &SKILLS {
+                            let name = format!("{}  {}", skill.slash(text::english()), if text::english() { skill.title_en } else { skill.title_id });
+                            let hint = if text::english() { skill.summary_en } else { skill.summary_id };
+                            let allowed = skill.allowed_modes.contains(&self.agent.mode);
+                            if ui.add_enabled(allowed, egui::Button::new(name)).on_hover_text(hint).clicked() {
+                                chosen = Some(skill.slash(text::english()).to_string());
+                                ui.close();
+                            }
+                        }
+                        if !self.agent.skills.is_empty() {
+                            ui.separator();
+                            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                                for skill in &self.agent.skills {
+                                    ui.horizontal(|ui| {
+                                        let name = format!("/{}  {}", skill.name, short(&skill.summary));
+                                        if ui.button(name).on_hover_text(&skill.summary).clicked() {
+                                            chosen = Some(format!("/{}", skill.name));
+                                            ui.close();
+                                        }
+                                        let hint = text::get("AGENT_SKILL_EDIT_NAMED").replace("{name}", &skill.name);
+                                        let edit = ui.button(ico::PENCIL_SIMPLE).on_hover_text(&hint);
+                                        edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &hint));
+                                        if edit.clicked() {
+                                            open = Some(Some(skill.name.clone()));
+                                            ui.close();
+                                        }
+                                    });
+                                }
+                            });
+                        }
+                        ui.separator();
+                        if ui.button(text::get("AGENT_SKILL_NEW")).clicked() {
+                            open = Some(None);
+                            ui.close();
+                        }
+                        if let Some(slash) = chosen {
+                            let rest = split_skill(&self.agent.input, &self.agent.skills).1.to_string();
+                            self.agent.input = format!("{slash} {rest}");
+                        }
+                    });
+                    ui.separator();
                     let pro = self.stage.settings.pro;
                     ui.label(text::get("AGENT_APPLY_MODE"));
                     ui.radio_value(&mut self.agent.auto, false, text::get("AGENT_CONFIRM"));
@@ -782,57 +827,17 @@ impl EditorApp {
                     if ui.checkbox(&mut self.stage.settings.preferences.agent_review, text::get("AGENT_REVIEW")).changed() {
                         self.persist_settings();
                     }
-                    ui.separator();
                     if ui.button(text::get("AGENT_AI_SETTINGS")).clicked() {
                         ui.close();
-                        self.dispatch("preferences");
-                    }
-                });
-                label(&settings.response, "AGENT_SETTINGS");
-                let mut open = None;
-                let skills = ui.menu_button("/", |ui| {
-                    let mut chosen = None;
-                    for skill in &SKILLS {
-                        let name = format!("{}  {}", skill.slash(text::english()), if text::english() { skill.title_en } else { skill.title_id });
-                        let hint = if text::english() { skill.summary_en } else { skill.summary_id };
-                        let allowed = skill.allowed_modes.contains(&self.agent.mode);
-                        if ui.add_enabled(allowed, egui::Button::new(name)).on_hover_text(hint).clicked() {
-                            chosen = Some(skill.slash(text::english()).to_string());
-                            ui.close();
-                        }
-                    }
-                    if !self.agent.skills.is_empty() {
-                        ui.separator();
-                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            for skill in &self.agent.skills {
-                                ui.horizontal(|ui| {
-                                    let name = format!("/{}  {}", skill.name, short(&skill.summary));
-                                    if ui.button(name).on_hover_text(&skill.summary).clicked() {
-                                        chosen = Some(format!("/{}", skill.name));
-                                        ui.close();
-                                    }
-                                    let hint = text::get("AGENT_SKILL_EDIT_NAMED").replace("{name}", &skill.name);
-                                    let edit = ui.button(ico::PENCIL_SIMPLE).on_hover_text(&hint);
-                                    edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &hint));
-                                    if edit.clicked() {
-                                        open = Some(Some(skill.name.clone()));
-                                        ui.close();
-                                    }
-                                });
-                            }
-                        });
+                        self.open_ai_settings();
                     }
                     ui.separator();
-                    if ui.button(text::get("AGENT_SKILL_NEW")).clicked() {
-                        open = Some(None);
+                    if ui.button(text::get("AGENT_CLOSE")).clicked() {
                         ui.close();
-                    }
-                    if let Some(slash) = chosen {
-                        let rest = split_skill(&self.agent.input, &self.agent.skills).1.to_string();
-                        self.agent.input = format!("{slash} {rest}");
+                        self.agent.open = false;
                     }
                 });
-                label(&skills.response, "AGENT_SKILLS");
+                label(&more.response, "AGENT_MORE");
                 if let Some(name) = open {
                     self.agent_skill_open(name.as_deref());
                 }
@@ -896,28 +901,21 @@ impl EditorApp {
         let mut keep = None;
         let mut review = None;
         egui::ScrollArea::vertical()
-            .id_salt("agent-messages")
+            .id_salt(("agent-messages", messages.is_empty()))
             .auto_shrink([false, false])
-            .stick_to_bottom(true)
+            // Example prompts are read from the top, a conversation from its end.
+            .stick_to_bottom(!messages.is_empty())
             .show(ui, |ui| {
                 if messages.is_empty() {
-                    ui.weak(text::get("AGENT_EMPTY"));
-                    for starter in self.agent_starters() {
-                        if ui.button(&starter).clicked() {
-                            self.agent.input = starter;
-                        }
-                    }
+                    self.agent_examples_ui(ui);
                 }
                 for (i, m) in messages.iter().enumerate() {
                     ui.push_id(i, |ui| {
                         if m.user {
-                            self.card(ui).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.label(&m.text);
-                                for name in &m.attachments {
-                                    ui.small(format!("{} {name}", ico::PAPERCLIP));
-                                }
-                            });
+                            ui.strong(&m.text);
+                            for name in &m.attachments {
+                                ui.weak(format!("{} {name}", ico::PAPERCLIP));
+                            }
                         } else {
                             match agent_reply(ui, m, &glyphs, &brief, busy) {
                                 Some(ReplyAction::SaveBrief(p)) => keep = Some(p),
@@ -1078,14 +1076,42 @@ impl EditorApp {
                 }
             });
         }
-        self.agent_reference_strip(ui);
-        ui.add(
-            egui::TextEdit::multiline(&mut self.agent.input)
-                .id(id)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY)
-                .hint_text(text::get("AGENT_PLACEHOLDER")),
-        );
+        let busy = self.agent.running.is_some();
+        let blocker = if busy { None } else { self.agent_blocker() };
+        let visuals = ui.visuals();
+        let fill = if visuals.dark_mode { Color32::from_rgb(39, 41, 45) } else { Color32::WHITE };
+        let stroke = if focused {
+            Stroke::new(1.0, visuals.selection.bg_fill)
+        } else {
+            visuals.widgets.noninteractive.bg_stroke
+        };
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(12)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                self.agent_reference_strip(ui);
+                let rows = ui.text_style_height(&egui::TextStyle::Body) * 8.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("agent-input")
+                    .max_height(rows)
+                    .min_scrolled_height(rows)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.agent.input)
+                                .id(id)
+                                .frame(egui::Frame::NONE)
+                                .desired_rows(2)
+                                .desired_width(f32::INFINITY)
+                                .hint_text(text::get("AGENT_PLACEHOLDER")),
+                        );
+                    });
+                ui.add_space(4.0);
+                send = self.agent_composer_row(ui, busy, blocker.is_none()) || send;
+            });
         if let Some(choice) = chosen {
             self.agent_complete(&choice);
             let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
@@ -1094,42 +1120,9 @@ impl EditorApp {
             state.store(ui.ctx(), id);
             ui.memory_mut(|m| m.request_focus(id));
         }
-        self.agent_engine_picker(ui);
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.agent.mode, AgentMode::Ask, text::get("AGENT_MODE_ASK"));
-            ui.selectable_value(&mut self.agent.mode, AgentMode::Agent, text::get("AGENT_MODE_AGENT"));
-            if self.agent.mode == AgentMode::Agent {
-                ui.separator();
-                ui.selectable_value(&mut self.agent.auto, false, text::get("AGENT_CONFIRM"));
-                let pro = self.stage.settings.pro;
-                if ui
-                    .add_enabled(pro, egui::Button::selectable(self.agent.auto, text::get("AGENT_AUTO")))
-                    .on_disabled_hover_text(text::get("AGENT_AUTO_PRO"))
-                    .clicked()
-                {
-                    self.agent.auto = true;
-                }
-            }
-        });
         if self.agent.mode == AgentMode::Agent && self.ai_permission == PermissionLevel::ReadOnly {
             ui.small(text::get("AGENT_READ_ONLY"));
         }
-        let busy = self.agent.running.is_some();
-        let blocker = if busy { None } else { self.agent_blocker() };
-        let typed = !self.agent.input.trim().is_empty();
-        ui.horizontal_wrapped(|ui| {
-            self.agent_attach_button(ui);
-            if busy {
-                if ui.button(text::get("AGENT_STOP")).clicked() {
-                    self.agent_stop();
-                }
-                if ui.add_enabled(typed, egui::Button::new(text::get("AGENT_QUEUE_ADD"))).clicked() {
-                    send = true;
-                }
-            } else if ui.add_enabled(blocker.is_none() && typed, egui::Button::new(text::get("AGENT_SEND"))).clicked() {
-                send = true;
-            }
-        });
         if let Some(reason) = blocker {
             ui.small(reason);
         }
@@ -1138,63 +1131,129 @@ impl EditorApp {
         }
     }
 
-    /// Provider or command line tool, and the model of a provider.
-    fn agent_engine_picker(&mut self, ui: &mut egui::Ui) {
-        let config = &self.ai.config;
-        let current = match config.mode {
-            AiEngineMode::Byok => config.active_provider().map(|p| p.name.clone()),
-            AiEngineMode::Cli => config.active_cli().map(|c| c.name.clone()),
-            _ => None,
-        }
-        .unwrap_or_else(|| text::get("AGENT_PICK_ENGINE").to_string());
-        let mut chosen: Option<(AiEngineMode, String)> = None;
-        let mut model = None;
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("agent-engine").selected_text(current).show_ui(ui, |ui| {
-                for p in &self.ai.config.providers {
-                    let on = self.ai.config.mode == AiEngineMode::Byok && self.ai.config.active_provider_id == p.id;
-                    if ui.selectable_label(on, &p.name).clicked() {
-                        chosen = Some((AiEngineMode::Byok, p.id.clone()));
+    /// Attachment and model on the left, mode and send on the right. True when the text is to be sent.
+    fn agent_composer_row(&mut self, ui: &mut egui::Ui, busy: bool, ready: bool) -> bool {
+        let typed = !self.agent.input.trim().is_empty();
+        let mut send = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // While a turn runs the button stops it, or queues what was typed.
+                let (glyph, key, enabled) = match (busy, typed) {
+                    (true, false) => (ico::STOP, "AGENT_STOP", true),
+                    (true, true) => (ico::ARROW_UP, "AGENT_QUEUE_ADD", true),
+                    (false, _) => (ico::ARROW_UP, "AGENT_SEND", ready && typed),
+                };
+                let mut button = egui::Button::new(egui::RichText::new(glyph).color(Color32::WHITE))
+                    .fill(ui.visuals().selection.bg_fill)
+                    .corner_radius(14)
+                    .min_size(egui::vec2(28.0, 28.0));
+                if !enabled {
+                    button = button.fill(ui.visuals().widgets.noninteractive.bg_stroke.color);
+                }
+                let response = ui.add_enabled(enabled, button);
+                label(&response, key);
+                if response.clicked() {
+                    if busy && !typed {
+                        self.agent_stop();
+                    } else {
+                        send = true;
                     }
                 }
-                for c in &self.ai.config.clis {
-                    let on = self.ai.config.mode == AiEngineMode::Cli && self.ai.config.active_cli_id == c.id;
-                    if ui.selectable_label(on, &c.name).clicked() {
-                        chosen = Some((AiEngineMode::Cli, c.id.clone()));
-                    }
-                }
-            });
-            if self.ai.config.mode == AiEngineMode::Byok
-                && let Some(p) = self.ai.config.active_provider() {
-                    egui::ComboBox::from_id_salt("agent-model").selected_text(&p.selected_model).show_ui(ui, |ui| {
-                        for m in self.ai.models_cache.models_for(&p.id) {
-                            if ui.selectable_label(m.id == p.selected_model, &m.display_name).clicked() {
-                                model = Some(m.id.clone());
-                            }
+                flat(ui);
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (mode, glyph, key) in [
+                        (AgentMode::Agent, ico::PEN_NIB, "AGENT_MODE_AGENT"),
+                        (AgentMode::Ask, ico::CHAT_CIRCLE, "AGENT_MODE_ASK"),
+                    ] {
+                        let on = self.agent.mode == mode;
+                        let response = ui.add(egui::Button::selectable(on, glyph).min_size(egui::vec2(28.0, 28.0)));
+                        let name = text::get(key);
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+                        if response.on_hover_text(name).clicked() {
+                            self.agent.mode = mode;
                         }
-                    });
-                }
+                    }
+                });
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.agent_attach_button(ui);
+                    self.agent_model_picker(ui);
+                });
+            });
         });
-        if let Some(model) = model {
-            if let Some(p) = self.ai.config.active_provider_mut() {
-                p.selected_model = model;
+        send
+    }
+
+    /// Settings, opened on its AI section.
+    fn open_ai_settings(&mut self) {
+        self.dispatch("settings");
+        self.stage.preferences_section = 5;
+    }
+
+    /// The model of the AI that is active in AI settings.
+    fn agent_model_picker(&mut self, ui: &mut egui::Ui) {
+        let Some(menu) = self.model_menu() else {
+            if ui.add(egui::Button::new(text::get("AGENT_PICK_ENGINE")).truncate()).clicked() {
+                self.open_ai_settings();
             }
-            self.ai_save_config();
+            return;
+        };
+        self.ensure_models(false);
+        let busy = self.ai.model_fetch.busy();
+        let mut chosen: Option<Option<String>> = None;
+        let mut settings = false;
+        let button = egui::Button::new(menu.button_text()).truncate();
+        let (response, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+            if menu.locked {
+                ui.weak(text::get("AGENT_MODEL_IN_ARGS"));
+            }
+            ui.add_enabled_ui(!menu.locked, |ui| {
+                if menu.follow && ui.selectable_label(menu.selected.is_none(), text::get("AGENT_MODEL_FOLLOW")).clicked() {
+                    chosen = Some(None);
+                    ui.close();
+                }
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for (id, name) in &menu.models {
+                        if ui.selectable_label(menu.selected.as_ref() == Some(id), name).clicked() {
+                            chosen = Some(Some(id.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if busy {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.weak(text::get("AGENT_MODEL_LOADING"));
+                });
+            }
+            ui.separator();
+            if ui.button(text::get("AGENT_AI_SETTINGS")).clicked() {
+                settings = true;
+                ui.close();
+            }
+        });
+        let name = format!("{}: {}", text::get("AGENT_MODEL"), menu.button_text());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+        response.on_hover_text(menu.hover_text());
+        if let Some(model) = chosen {
+            self.choose_model(model);
         }
-        if let Some((mode, id)) = chosen {
-            self.ai.config.mode = mode;
-            if mode == AiEngineMode::Byok {
-                self.ai.config.active_provider_id = id;
-            } else {
-                self.ai.config.active_cli_id = id;
-                self.start_cli_detection();
-            }
-            self.ai_save_config();
+        if settings {
+            self.open_ai_settings();
         }
     }
 }
 
-fn label(response: &egui::Response, key: &'static str) {
+/// Buttons without a box until they are pointed at.
+pub(crate) fn flat(ui: &mut egui::Ui) {
+    let inactive = &mut ui.visuals_mut().widgets.inactive;
+    inactive.weak_bg_fill = Color32::TRANSPARENT;
+    inactive.bg_stroke = Stroke::NONE;
+}
+
+pub(crate) fn label(response: &egui::Response, key: &'static str) {
     let name = text::get(key);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     response.clone().on_hover_text(name);
@@ -1338,7 +1397,7 @@ mod tests {
     }
 
     fn cli(image_input: CliImageInput) -> UserCli {
-        UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: true, image_input }
+        UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: true, image_input, model_list: Default::default(), selected_model: None }
     }
 
     #[test]
@@ -1635,6 +1694,117 @@ mod tests {
         assert!(app.agent_chat().is_empty());
     }
 
+    // Stage H: the compact panel.
+
+    /// Named widgets of one frame of the whole panel, with their right edges.
+    fn drawn(app: &mut EditorApp, ctx: &egui::Context, width: f32) -> Vec<(String, egui::accesskit::Role, f64)> {
+        ctx.enable_accesskit();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1366.0, 768.0));
+        let mut nodes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Panel::left("agent-test").exact_size(width).show(ui, |ui| app.agent_panel_ui(ui));
+            });
+            out.textures_delta.clear();
+            if let Some(update) = out.platform_output.accesskit_update {
+                nodes = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, n)| {
+                        let name = n.label().or_else(|| n.value()).unwrap_or_default().to_string();
+                        Some((name, n.role(), n.bounds()?.x1))
+                    })
+                    .collect();
+            }
+        }
+        nodes
+    }
+
+    fn named(nodes: &[(String, egui::accesskit::Role, f64)], key: &str) -> bool {
+        nodes.iter().any(|(name, ..)| name == text::get(key))
+    }
+
+    #[test]
+    fn tb43_tb45_nothing_overflows_and_every_button_has_a_name() {
+        for english in [true, false] {
+            text::set_english(english);
+            for width in [AGENT_MIN, AGENT_DEFAULT, AGENT_MAX] {
+                let (mut app, ctx) = (app(), egui::Context::default());
+                app.ai.config.mode = AiEngineMode::Cli;
+                app.ai.config.clis = vec![cli(CliImageInput::None)];
+                app.ai.config.clis[0].name = "A command line tool with a very long name".into();
+                app.ai.config.active_cli_id = "c".into();
+                let nodes = drawn(&mut app, &ctx, width);
+                for (name, _, right) in nodes.iter().filter(|(name, ..)| name != "Resize panel") {
+                    assert!(*right <= f64::from(width) + 0.5, "{width} {english}: {name} ends at {right}");
+                }
+                for (name, role, _) in &nodes {
+                    if *role == egui::accesskit::Role::Button {
+                        assert!(!name.is_empty() && !name.starts_with(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)), "{name:?}");
+                    }
+                }
+                for key in ["AGENT_NEW_CHAT", "AGENT_HISTORY", "AGENT_BRIEF", "AGENT_MORE", "AGENT_ATTACH", "AGENT_SEND", "AGENT_MODE_ASK", "AGENT_MODE_AGENT", "AGENT_OTHER_EXAMPLES"] {
+                    assert!(named(&nodes, key), "{width} {english}: {key} {nodes:?}");
+                }
+                let shown = app.agent_starters().iter().filter(|s| nodes.iter().any(|(n, ..)| n == *s)).count();
+                assert!(shown == 4 || shown == 6, "{shown}");
+                assert!(app.agent.input.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn tb46_the_round_button_sends_queues_or_stops() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.agent.input = "hello".into();
+        assert!(named(&drawn(&mut app, &ctx, AGENT_DEFAULT), "AGENT_SEND"));
+        app.agent.input = String::new();
+        start(&mut app, &ctx, scripted());
+        app.agent.input = String::new();
+        assert!(named(&drawn(&mut app, &ctx, AGENT_DEFAULT), "AGENT_STOP"));
+        app.agent.input = "next".into();
+        let nodes = drawn(&mut app, &ctx, AGENT_DEFAULT);
+        assert!(named(&nodes, "AGENT_QUEUE_ADD") && !named(&nodes, "AGENT_STOP"), "{nodes:?}");
+        wait(&mut app, &ctx);
+    }
+
+    /// One frame of the examples at this time. Returns when egui wants the next one.
+    fn examples_frame(app: &mut EditorApp, ctx: &egui::Context, time: f64, focused: bool) -> std::time::Duration {
+        let input = egui::RawInput { time: Some(time), focused, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::Panel::left("agent-test").exact_size(AGENT_DEFAULT).show(ui, |ui| app.agent_examples_ui(ui));
+        });
+        out.textures_delta.clear();
+        out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    }
+
+    #[test]
+    fn tb47_examples_change_every_ten_seconds_and_pause() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        for time in [0.0, 0.1, 5.0, 9.9] {
+            examples_frame(&mut app, &ctx, time, true);
+        }
+        assert_eq!(app.agent.examples.round(), 0);
+        let wait = examples_frame(&mut app, &ctx, 9.95, true);
+        assert!(wait > std::time::Duration::ZERO, "no continuous redraw");
+        examples_frame(&mut app, &ctx, 10.2, true);
+        assert_eq!(app.agent.examples.round(), 1);
+        // A window that is not in front, or text in the input, holds the list.
+        examples_frame(&mut app, &ctx, 40.0, false);
+        app.agent.input = "typing".into();
+        examples_frame(&mut app, &ctx, 70.0, true);
+        examples_frame(&mut app, &ctx, 71.0, true);
+        let wait = examples_frame(&mut app, &ctx, 72.0, true);
+        assert_eq!(app.agent.examples.round(), 1);
+        assert!(wait > std::time::Duration::from_secs(60), "{wait:?}");
+        app.agent.input.clear();
+        examples_frame(&mut app, &ctx, 75.0, true);
+        assert_eq!(app.agent.examples.round(), 1);
+        examples_frame(&mut app, &ctx, 83.0, true);
+        assert_eq!(app.agent.examples.round(), 2);
+    }
+
     // Stage F: step cards, retry, queue, reference pictures and the token limit.
 
     type Seen = Arc<Mutex<Vec<(String, Vec<String>)>>>;
@@ -1848,6 +2018,14 @@ mod tests {
         app.agent_send(&ctx);
         assert!(!app.agent_running());
         assert_eq!(app.agent.notice, text::get("AI_TOKEN_LIMIT_REACHED"));
+    }
+
+    #[test]
+    fn ai_settings_button_opens_the_ai_section() {
+        let mut app = app();
+        app.open_ai_settings();
+        assert!(app.stage.preferences_open);
+        assert_eq!(app.stage.preferences_section, 5);
     }
 
     #[test]

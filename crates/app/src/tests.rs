@@ -210,6 +210,8 @@ fn t121_and_t122_cli_detect_and_provider_switch_reset() {
         prompt_args: vec![],
         prompt_stdin: false,
         image_input: Default::default(),
+        model_list: Default::default(),
+        selected_model: None,
     }];
     let det = font_editor_agent::providers::detect_clis(&clis);
     assert_eq!(det.len(), 1);
@@ -1536,6 +1538,8 @@ fn t211_blocker_matrix() {
             prompt_args: vec![],
             prompt_stdin: false,
             image_input: Default::default(),
+            model_list: Default::default(),
+            selected_model: None,
         }];
         app.ai.config.active_cli_id = "t66-cli".into();
         app.ai.cli_detections = vec![CliDetection {
@@ -1635,7 +1639,7 @@ fn t215_spacing_in_cli_mode_is_refused_with_no_vision() {
     let (url, _c) = t66_counting_server();
     let mut app = t66_app_with_ready_byok(&url);
     app.ai.config.mode = AiEngineMode::Cli;
-    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: false, image_input: Default::default() }];
+    app.ai.config.clis = vec![UserCli { id: "c".into(), name: "c".into(), command: "c".into(), version_args: vec![], prompt_args: vec![], prompt_stdin: false, image_input: Default::default(), model_list: Default::default(), selected_model: None }];
     app.ai.config.active_cli_id = "c".into();
     app.ai.cli_detections = vec![CliDetection { id: "c".into(), name: "c".into(), command: "c".into(), available: true, version: None }];
     app.request_spacing_critique();

@@ -3,7 +3,6 @@
 use super::*;
 use crate::agent_panel::{Message, count_text, short, step_line};
 use base64::Engine as _;
-use font_editor_agent::FontHost as _;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{AgentMode, AskImage, ReviewState, ToolStep};
 use std::sync::{Arc, OnceLock};
@@ -323,18 +322,6 @@ impl EditorApp {
         if resume {
             self.agent_resume_queue();
         }
-    }
-
-    /// Requests that fit what is open now: a drawn glyph, an empty one, or the whole font.
-    pub(crate) fn agent_starters(&self) -> Vec<String> {
-        let name = self.active_name.clone();
-        let glyph = if self.stage.overview { None } else { self.get_glyph(&name) };
-        let keys: [&str; 2] = match &glyph {
-            Some(g) if g.contours.is_empty() && g.components.is_empty() => ["AGENT_SUGGEST_DRAW", "AGENT_SUGGEST_PLAN"],
-            Some(_) => ["AGENT_SUGGEST_SPACING", "AGENT_SUGGEST_SHAPE"],
-            None => ["AGENT_SUGGEST_CHECK", "AGENT_SUGGEST_KERN"],
-        };
-        keys.iter().map(|k| text::get(k).replace("{g}", &name)).collect()
     }
 
     /// Send the request of a failed turn again, exactly once.

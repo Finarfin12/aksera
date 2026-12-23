@@ -62,6 +62,19 @@ pub struct CliPreset {
     pub prompt_stdin: bool,
     #[serde(default)]
     pub image_input: CliImageInput,
+    #[serde(default)]
+    pub model_list: CliModelList,
+}
+
+/// How a CLI is asked which models it has.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CliModelList {
+    /// It is not asked, and the app passes it no model.
+    #[default]
+    None,
+    Claude,
+    Codex,
 }
 
 /// How a CLI receives pictures.
@@ -94,6 +107,8 @@ impl From<&CliPreset> for UserCli {
             prompt_args: c.prompt_args.clone(),
             prompt_stdin: c.prompt_stdin,
             image_input: c.image_input.clone(),
+            model_list: c.model_list,
+            selected_model: None,
         }
     }
 }
@@ -159,6 +174,11 @@ pub struct UserCli {
     pub prompt_stdin: bool,
     #[serde(default)]
     pub image_input: CliImageInput,
+    #[serde(default)]
+    pub model_list: CliModelList,
+    /// None follows the CLI's own settings.
+    #[serde(default)]
+    pub selected_model: Option<String>,
 }
 
 /// The five in-app AI features that can be switched on or off one by one.
@@ -301,6 +321,11 @@ impl AiConfig {
                     if shipped && !saved.prompt_stdin && saved.command == preset.command {
                         *saved = preset.into();
                     }
+                    // Asking for models uses its own fixed arguments, so only the program
+                    // has to be the shipped one.
+                    if saved.command == preset.command {
+                        saved.model_list = preset.model_list;
+                    }
                     // A setting that still equals the shipped command learns how that CLI
                     // takes pictures. A command the user changed stays as it is.
                     if saved.command == preset.command
@@ -398,6 +423,15 @@ pub struct CachedProviderModels {
 #[serde(default)]
 pub struct ModelsCache {
     pub providers: BTreeMap<String, CachedProviderModels>,
+    pub clis: BTreeMap<String, CachedCliModels>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CachedCliModels {
+    pub fetched_at_unix: u64,
+    /// The CLI version that gave this list.
+    pub version: String,
+    pub models: Vec<ModelInfo>,
 }
 
 impl ModelsCache {
@@ -429,6 +463,19 @@ impl ModelsCache {
             Some(entry) => now_unix.saturating_sub(entry.fetched_at_unix) > MODEL_CACHE_TTL_SECS,
             None => true,
         }
+    }
+
+    pub fn is_cli_stale(&self, cli_id: &str, version: &str, now_unix: u64) -> bool {
+        match self.clis.get(cli_id) {
+            Some(entry) => {
+                entry.version != version || now_unix.saturating_sub(entry.fetched_at_unix) > MODEL_CACHE_TTL_SECS
+            }
+            None => true,
+        }
+    }
+
+    pub fn cli_models_for(&self, cli_id: &str) -> &[ModelInfo] {
+        self.clis.get(cli_id).map(|c| c.models.as_slice()).unwrap_or(&[])
     }
 
     pub fn models_for(&self, provider_id: &str) -> &[ModelInfo] {
@@ -850,7 +897,7 @@ pub(crate) fn run_cli(cmd: &str, args: &[String], input: Option<&str>, timeout: 
 }
 
 /// Like `run_cli`, and also stops the process tree as soon as `cancel` is set.
-fn run_cli_cancellable(
+pub(crate) fn run_cli_cancellable(
     cmd: &str,
     args: &[String],
     input: Option<&str>,
@@ -1082,6 +1129,7 @@ fn run_cli_counted(
         let at = args.iter().position(|a| a == "exec").map_or(0, |i| i + 1);
         args.insert(at, "--json".to_string());
     }
+    crate::cli_models::add_model_args(cli, &mut args);
     let input = if stream {
         args = claude_stream_args(&args);
         Some(claude_stream_input(prompt, images))
@@ -1748,6 +1796,8 @@ mod preset_file_tests {
                 prompt_args: vec![],
                 prompt_stdin: true,
                 image_input: CliImageInput::None,
+                model_list: CliModelList::None,
+                selected_model: None,
             }
         };
         let echo = script("echo.cmd", "findstr \"^\"");

@@ -169,7 +169,7 @@ impl EditorApp {
         }
         let back = self.backdrop();
         let r = egui::Panel::left("agent")
-            .default_size(agent_panel::AGENT_DEFAULT)
+            .default_size(agent_start_width())
             .size_range(agent_panel::AGENT_MIN..=agent_panel::AGENT_MAX)
             .resizable(true)
             .frame(egui::Frame::new().fill(back))
@@ -816,4 +816,18 @@ mod tests {
         app.set_language(false);
         assert_eq!(app.status, text::in_language("READY", false));
     }
+}
+
+/// The Agent panel width at start. Test builds can ask for another one for screenshots.
+fn agent_start_width() -> f32 {
+    #[cfg(any(debug_assertions, feature = "qa"))]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if args.iter().any(|a| a == "--zztest-data")
+            && let Some(width) = args.windows(2).find(|a| a[0] == "--zztest-agent-width").and_then(|a| a[1].parse().ok())
+        {
+            return width;
+        }
+    }
+    agent_panel::AGENT_DEFAULT
 }

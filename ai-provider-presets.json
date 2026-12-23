@@ -45,7 +45,8 @@
       "version_args": ["--version"],
       "prompt_args": ["-p", "--safe-mode", "--tools", "", "--no-session-persistence"],
       "prompt_stdin": true,
-      "image_input": "claude_stream"
+      "image_input": "claude_stream",
+      "model_list": "claude"
     },
     {
       "id": "codex",
@@ -54,7 +55,8 @@
       "version_args": ["--version"],
       "prompt_args": ["exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-"],
       "prompt_stdin": true,
-      "image_input": { "file_flag": "-i" }
+      "image_input": { "file_flag": "-i" },
+      "model_list": "codex"
     },
     {
       "id": "gemini",

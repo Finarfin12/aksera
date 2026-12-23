@@ -114,6 +114,7 @@ pub struct AiState {
     pub assist_busy: bool,
 
     pub(crate) bg_rx: Option<mpsc::Receiver<BgTaskResult>>,
+    pub(crate) model_fetch: crate::ai_models_ui::ModelFetch,
 }
 
 impl Default for AiState {
@@ -164,6 +165,7 @@ impl Default for AiState {
             explain_notice_shown: false,
             assist_busy: false,
             bg_rx: None,
+            model_fetch: Default::default(),
         }
     }
 }
@@ -246,6 +248,7 @@ impl EditorApp {
     }
 
     fn poll_ai_setup(&mut self, ctx: &egui::Context) {
+        self.poll_models(ctx);
         if let Some(rx) = self.ai.cli_rx.take() {
             match rx.try_recv() {
                 Ok(found) => {
@@ -414,37 +417,7 @@ impl EditorApp {
                     match result {
                         Ok(list) => {
                             let count = list.len();
-                            if let Some(p) = self
-                                .ai
-                                .config
-                                .providers
-                                .iter_mut()
-                                .find(|p| p.id == provider_id)
-                            {
-                                if !p.selected_model.is_empty()
-                                    && !list.iter().any(|m| m.id == p.selected_model)
-                                {
-                                    p.selected_model.clear();
-                                    self.ai.missing_model_notice =
-                                        text::get("AI_MODEL_MISSING").to_string();
-                                }
-                                if p.selected_model.is_empty() {
-                                    if let Some(first) = list.first() {
-                                        p.selected_model = first.id.clone();
-                                    }
-                                }
-                            }
-                            self.ai.models_cache.providers.insert(
-                                provider_id,
-                                CachedProviderModels {
-                                    fetched_at_unix: now_unix_secs(),
-                                    models: list,
-                                },
-                            );
-                            if let Some(root) = self.stage.root.as_deref() {
-                                let _ = self.ai.models_cache.save(root);
-                            }
-                            self.ai_save_config();
+                            self.store_provider_models(provider_id, list);
                             self.ai.test_status = if en {
                                 format!("Connected · {count} models loaded")
                             } else {
@@ -531,6 +504,41 @@ impl EditorApp {
             // Without this the answer stays hidden until the next mouse move or key press.
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
+    }
+
+    /// Keeps a fresh model list and repairs a choice that is no longer in it.
+    pub(crate) fn store_provider_models(&mut self, provider_id: String, list: Vec<ModelInfo>) {
+        if let Some(p) = self
+            .ai
+            .config
+            .providers
+            .iter_mut()
+            .find(|p| p.id == provider_id)
+        {
+            if !p.selected_model.is_empty()
+                && !list.iter().any(|m| m.id == p.selected_model)
+            {
+                p.selected_model.clear();
+                self.ai.missing_model_notice =
+                    text::get("AI_MODEL_MISSING").to_string();
+            }
+            if p.selected_model.is_empty()
+                && let Some(first) = list.first()
+            {
+                p.selected_model = first.id.clone();
+            }
+        }
+        self.ai.models_cache.providers.insert(
+            provider_id,
+            CachedProviderModels {
+                fetched_at_unix: now_unix_secs(),
+                models: list,
+            },
+        );
+        if let Some(root) = self.stage.root.as_deref() {
+            let _ = self.ai.models_cache.save(root);
+        }
+        self.ai_save_config();
     }
 
     fn spawn_fetch_models(&mut self, provider: UserProvider, api_key: String) {
@@ -949,6 +957,8 @@ impl EditorApp {
                             prompt_args: args,
                             prompt_stdin: false,
                             image_input: Default::default(),
+                            model_list: Default::default(),
+                            selected_model: None,
                         });
                         self.ai.config.active_cli_id = id;
                         self.start_cli_detection();
@@ -985,6 +995,7 @@ impl EditorApp {
                     self.ai_save_config();
                 }
             }
+            self.cli_model_settings_ui(ui);
         }
         self.ai_features_ui(ui);
     }

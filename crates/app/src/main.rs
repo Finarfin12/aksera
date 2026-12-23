@@ -22,6 +22,8 @@ mod style_ui;
 mod mcp_bridge;
 mod ai_ui;
 mod ai_drafts;
+mod agent_examples;
+mod ai_models_ui;
 mod ai_assist_ui;
 mod ai_p2;
 mod export_ui;

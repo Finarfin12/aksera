@@ -1,5 +1,9 @@
 # 0.10.0, not yet released
 
+- **Compact Agent panel (`crates/app/src/agent_panel.rs`):** default width 260 (240 to 480) instead of 340, one rounded composer card with a round send, queue or stop button, flat header icons with a **⋯** menu (skills, apply mode, picture check, AI settings, close) and messages without boxes. The panel width was never saved between runs, so there is nothing to migrate.
+- **Model picker (`crates/agent/src/cli_models.rs`, `providers.rs`, `crates/app/src/ai_models_ui.rs`):** replaces the engine list in the panel. Claude Code and Codex CLI report their models locally without a prompt; only model names are kept, never the account data in Claude Code's answer. New setting `selected_model` per CLI, passed as `--model`; `--model` or `-m` in your own arguments wins. Settings from 0.9.1 still load.
+- **Rotating examples (`crates/app/src/agent_examples.rs`):** 16 prompts for each of the three states in EN and ID, 4 or 6 shown, new ones every 10 seconds with pauses and an **Other examples** button.
+- **AI settings buttons no longer close the app (`crates/app/src/agent_panel.rs`):** **Choose AI** and **AI settings** in the Agent panel called a command that does not exist and ended the app; they now open Settings on its AI section.
 - **Temporary folder clash fixed (`crates/io/src/export.rs`, `font_import.rs`):** two font compilations starting at the same moment could get the same temporary folder, then overwrite and delete each other's files. Every temporary name now carries a per-process counter, and the compile folder must be new.
 - **Longer Agent turns (`crates/agent/src/chat_agent.rs`):** a safety limit of 60 steps in **Agent** and 8 in **Ask**, not shown on screen. The last two steps ask the model to tidy up and answer. Three identical calls in a row with the same result stop the turn.
 - **Work at the step limit is kept (`chat_agent.rs`, `crates/app/src/agent_panel.rs`):** it is offered with **Apply** and **Discard**, also in **Automatic**. **Stop** and errors still leave no change.
@@ -17,7 +21,7 @@
 - **Font brief (`crates/agent/src/font_brief.rs`, `crates/app/src/agent_brief_ui.rs`):** eight optional columns per project. **Fill from font** measures without AI, `propose_brief` only suggests, and nothing is kept before **Save brief**. **The saved brief, at most 4,000 characters, is sent to the chosen AI provider with every request of that project** as design direction, not permission.
 - **Saved chats (`crates/app/src/agent_store.rs`):** chats and the brief are stored on the computer in `agent-chats` in the app data folder, one versioned JSON file per project location, never in font or project files and without API keys, pictures or glyph outlines. At most 50 chats and 5 MB per project. A broken file is renamed to `.rusak`, a file from a newer version is not overwritten. **Save as** takes the chats along, and one chat or all chats can be deleted.
 - **Continue queue** now releases only the waiting requests of the open chat.
-- **Tests:** TB-01 to TB-20, TB-26 to TB-41, plus the ignored real-AI tests `crates/agent/tests/real_ai_image.rs` and `real_ai_review.rs`, and `real_ai_skill.rs`.
+- **Tests:** TB-01 to TB-20, TB-26 to TB-52, plus the ignored real-AI tests `crates/agent/tests/real_ai_image.rs` and `real_ai_review.rs`, and `real_ai_skill.rs`.
 
 # 0.9.1, 2026-12-22
 

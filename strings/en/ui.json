@@ -861,5 +861,11 @@
   "AGENT_PREVIEW": "Preview",
   "AGENT_FOLLOW": "Follow Agent",
   "AGENT_READ_GLYPHS": "Read {n} glyphs",
-  "AGENT_CURSOR_LABEL": "Agent"
+  "AGENT_CURSOR_LABEL": "Agent",
+  "AGENT_CHOICES": "Choices",
+  "AGENT_CHOICE_N": "Choice {n}",
+  "AGENT_CHOICE_COUNT": "×{n}",
+  "AGENT_CHOICE_PROGRESS": "Choice {now} of {total}",
+  "AGENT_CHOICES_READY": "{n} choices ready",
+  "AGENT_CHOICES_READY_ONE": "{n} choice ready"
 }

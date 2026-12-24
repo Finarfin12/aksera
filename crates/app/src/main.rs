@@ -32,6 +32,7 @@ mod import_ui;
 mod updater;
 mod update_ui;
 mod agent_brief_ui;
+mod agent_choices;
 mod agent_extras;
 mod agent_live;
 mod agent_panel;

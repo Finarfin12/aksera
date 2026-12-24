@@ -171,6 +171,7 @@ fn real_ai_stage_i_draw_a_three_times() {
             references: Vec::new(),
             brief: String::new(),
             active_glyph: Some("a".into()),
+            variant: None,
         };
         let cancel = AtomicBool::new(false);
         let started = Instant::now();

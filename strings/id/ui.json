@@ -861,5 +861,11 @@
   "AGENT_PREVIEW": "Pratinjau",
   "AGENT_FOLLOW": "Ikuti Agent",
   "AGENT_READ_GLYPHS": "Membaca {n} glyph",
-  "AGENT_CURSOR_LABEL": "Agent"
+  "AGENT_CURSOR_LABEL": "Agent",
+  "AGENT_CHOICES": "Pilihan",
+  "AGENT_CHOICE_N": "Pilihan {n}",
+  "AGENT_CHOICE_COUNT": "×{n}",
+  "AGENT_CHOICE_PROGRESS": "Pilihan {now} dari {total}",
+  "AGENT_CHOICES_READY": "{n} pilihan siap",
+  "AGENT_CHOICES_READY_ONE": "{n} pilihan siap"
 }

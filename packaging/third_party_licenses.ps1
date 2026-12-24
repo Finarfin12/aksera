@@ -19,7 +19,8 @@ $AllowedLicenses = @(
     "OFL-1.1",
     "MPL-2.0",
     "Ubuntu-font-1.0",
-    "CDLA-Permissive-2.0"
+    "CDLA-Permissive-2.0",
+    "BSL-1.0"
 )
 
 function Test-SpdxExpression {

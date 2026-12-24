@@ -418,25 +418,30 @@ impl EditorApp {
         let chars: Vec<char> = text_str.chars().collect();
         // Total advance in font units with the same rules as the drawing loop below.
         let mut total_units = 0.0f32;
-        // One lookup per distinct character (name, base advance, outline), not per position.
-        type Seen = (Option<String>, f32, bool, Vec<(Point, Point)>);
+        let fill_mode = self.fill;
+        // One lookup per distinct character (name, base advance, has_shape, outline segments, resolved glyph), not per position.
+        type Seen = (Option<String>, f32, bool, Vec<(Point, Point)>, Option<Glyph>);
         let mut seen: std::collections::HashMap<char, Seen> = std::collections::HashMap::new();
         for &ch in &chars {
             if seen.contains_key(&ch) {
                 continue;
             }
-            let mut entry: Seen = (None, upm * 0.5, false, Vec::new());
+            let mut entry: Seen = (None, upm * 0.5, false, Vec::new(), None);
             if let Some(name) = self.document.find_char(ch) {
                 if let Some(g) = self.get_named_glyph_model(&name) {
                     let has_shape = g.node_count() > 0 || !g.components.is_empty();
                     let adv = if has_shape || ch == ' ' { g.width as f32 } else { upm * 0.5 };
-                    let segs = if has_shape {
+                    let (segs, resolved_opt) = if has_shape {
                         let resolved = self.resolved_model(&name).unwrap_or_else(|| g.clone());
-                        self.cached_segments(&name, &resolved)
+                        if fill_mode {
+                            (Vec::new(), Some(resolved))
+                        } else {
+                            (self.cached_segments(&name, &resolved), None)
+                        }
                     } else {
-                        Vec::new()
+                        (Vec::new(), None)
                     };
-                    entry = (Some(name), adv, has_shape, segs);
+                    entry = (Some(name), adv, has_shape, segs, resolved_opt);
                 }
             }
             seen.insert(ch, entry);
@@ -444,7 +449,7 @@ impl EditorApp {
         // Advance of each position with the same rules for measuring and drawing.
         let mut advances: Vec<f32> = Vec::with_capacity(chars.len());
         for (i, ch) in chars.iter().enumerate() {
-            let (name, base, _, _) = &seen[ch];
+            let (name, base, ..) = &seen[ch];
             let mut adv = *base;
             if let (Some(name), true, Some(next_ch)) = (name, self.spacing.kerning_enabled, chars.get(i + 1)) {
                 if let Some((Some(next_name), ..)) = seen.get(next_ch) {
@@ -467,7 +472,7 @@ impl EditorApp {
             if x > rect.right() - 10.0 {
                 break;
             }
-            let (name, _, has_shape, segs) = &seen[&ch];
+            let (name, _, has_shape, segs, resolved_opt) = &seen[&ch];
             let x_start = x;
             let step = if name.is_some() { advances[i] * scale } else { upm * 0.5 * scale };
             let kind = match (name.is_some(), *has_shape) {
@@ -491,11 +496,24 @@ impl EditorApp {
             }
             if name.is_some() {
                 if *has_shape {
-                    for (a, b) in segs {
-                        p.line_segment(
-                            [Pos2::new(x + a.x as f32 * scale, baseline_y - a.y as f32 * scale), Pos2::new(x + b.x as f32 * scale, baseline_y - b.y as f32 * scale)],
-                            Stroke::new(1.5, ink),
-                        );
+                    if fill_mode {
+                        if let Some(resolved) = resolved_opt {
+                            render::glyph_shape(
+                                &p,
+                                resolved,
+                                |pt| Pos2::new(x + pt.x as f32 * scale, baseline_y - pt.y as f32 * scale),
+                                ink,
+                                1.5,
+                                true,
+                            );
+                        }
+                    } else {
+                        for (a, b) in segs {
+                            p.line_segment(
+                                [Pos2::new(x + a.x as f32 * scale, baseline_y - a.y as f32 * scale), Pos2::new(x + b.x as f32 * scale, baseline_y - b.y as f32 * scale)],
+                                Stroke::new(1.5, ink),
+                            );
+                        }
                     }
                 } else if !ch.is_whitespace() {
                     let w = upm * 0.5 * scale;
@@ -658,24 +676,37 @@ mod stage3_undo_tests {
         assert!(p95 <= 16.0, "T-41 p95 frame time exceeded 16ms: {p95:.3}ms");
     }
 
-    fn collect_shapes_flat(shapes: &[egui::epaint::ClippedShape], texts: &mut Vec<(String, f32, Color32)>, rects: &mut usize, lines: &mut usize) {
-        fn walk(s: &egui::epaint::Shape, texts: &mut Vec<(String, f32, Color32)>, rects: &mut usize, lines: &mut usize) {
+    fn collect_shapes_flat(
+        shapes: &[egui::epaint::ClippedShape],
+        texts: &mut Vec<(String, f32, Color32)>,
+        rects: &mut usize,
+        lines: &mut usize,
+        meshes: &mut usize,
+    ) {
+        fn walk(
+            s: &egui::epaint::Shape,
+            texts: &mut Vec<(String, f32, Color32)>,
+            rects: &mut usize,
+            lines: &mut usize,
+            meshes: &mut usize,
+        ) {
             match s {
                 egui::epaint::Shape::Text(t) => {
                     texts.push((t.galley.job.text.clone(), t.pos.x, t.override_text_color.unwrap_or(Color32::TRANSPARENT)));
                 }
                 egui::epaint::Shape::Rect(_) => *rects += 1,
                 egui::epaint::Shape::LineSegment { .. } => *lines += 1,
+                egui::epaint::Shape::Mesh(m) if !m.indices.is_empty() => *meshes += 1,
                 egui::epaint::Shape::Vec(v) => {
                     for child in v {
-                        walk(child, texts, rects, lines);
+                        walk(child, texts, rects, lines, meshes);
                     }
                 }
                 _ => {}
             }
         }
         for cs in shapes {
-            walk(&cs.shape, texts, rects, lines);
+            walk(&cs.shape, texts, rects, lines, meshes);
         }
     }
 
@@ -722,9 +753,10 @@ mod stage3_undo_tests {
         let mut texts = Vec::new();
         let mut rects = 0;
         let mut lines = 0;
-        collect_shapes_flat(&out.shapes, &mut texts, &mut rects, &mut lines);
+        let mut meshes = 0;
+        collect_shapes_flat(&out.shapes, &mut texts, &mut rects, &mut lines, &mut meshes);
         assert_eq!(rects, 0, "no placeholder boxes should be drawn");
-        assert!(lines >= 4, "drawn glyph 'a' should emit contour line segments");
+        assert!(meshes >= 1 || lines >= 4, "drawn glyph 'a' should emit filled mesh or contour line segments");
         assert!(texts.iter().any(|(t, _, _)| t == "Pratinjau" || t == "Preview"));
         assert!(!texts.iter().any(|(t, _, _)| t == "a"), "drawn 'a' must not emit fallback text");
         assert!(texts.iter().any(|(t, _, _)| t == "b"), "undrawn 'b' must emit gray fallback text");
@@ -736,7 +768,7 @@ mod stage3_undo_tests {
         let dot_x = texts.iter().find(|(t, _, _)| t == "·").unwrap().1;
         assert!((dot_x - b_x) > 10.0, "empty glyph and space must advance horizontally");
 
-        // Now draw 'b' and verify 'b' switches from fallback text to contour lines without reload
+        // Now draw 'b' and verify 'b' switches from fallback text to glyph geometry without reload
         let gb = a.document.ensure_char('b');
         let mut glyph_b = Glyph::default();
         glyph_b.width = 500.0;
@@ -750,9 +782,10 @@ mod stage3_undo_tests {
         let mut texts2 = Vec::new();
         let mut rects2 = 0;
         let mut lines2 = 0;
-        collect_shapes_flat(&out2.shapes, &mut texts2, &mut rects2, &mut lines2);
+        let mut meshes2 = 0;
+        collect_shapes_flat(&out2.shapes, &mut texts2, &mut rects2, &mut lines2, &mut meshes2);
         assert_eq!(rects2, 0);
-        assert!(lines2 > lines, "drawing 'b' should add contour line segments");
+        assert!(meshes2 > meshes || lines2 > lines, "drawing 'b' should add glyph geometry");
         assert!(!texts2.iter().any(|(t, _, _)| t == "b"), "'b' should no longer emit fallback text");
     }
 
@@ -800,9 +833,9 @@ mod stage3_undo_tests {
             a.draw_preview_strip(ui);
         });
         out.textures_delta.clear();
-        let (mut texts, mut rects, mut lines) = (Vec::new(), 0, 0);
-        collect_shapes_flat(&out.shapes, &mut texts, &mut rects, &mut lines);
-        assert!(lines >= 4, "T must be drawn from its contour");
+        let (mut texts, mut rects, mut lines, mut meshes) = (Vec::new(), 0, 0, 0);
+        collect_shapes_flat(&out.shapes, &mut texts, &mut rects, &mut lines, &mut meshes);
+        assert!(meshes >= 1 || lines >= 4, "T must be drawn from its contour");
         assert!(!texts.iter().any(|(t, _, _)| t == "T"), "drawn T must not fall back to gray text");
         assert!(texts.iter().any(|(t, _, _)| t == "h"), "undrawn h stays gray fallback text");
 
@@ -822,5 +855,64 @@ mod stage3_undo_tests {
             });
         }
         assert_eq!(a.active_name, gt, "clicking T in the preview must open the T glyph");
+    }
+
+    fn count_meshes_and_lines(shapes: &[egui::epaint::ClippedShape]) -> (usize, usize) {
+        let mut meshes = 0;
+        let mut lines = 0;
+        fn walk(s: &egui::epaint::Shape, meshes: &mut usize, lines: &mut usize) {
+            match s {
+                egui::epaint::Shape::Mesh(m) if !m.indices.is_empty() => *meshes += 1,
+                egui::epaint::Shape::LineSegment { .. } => *lines += 1,
+                egui::epaint::Shape::Vec(v) => {
+                    for child in v {
+                        walk(child, meshes, lines);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for cs in shapes {
+            walk(&cs.shape, &mut meshes, &mut lines);
+        }
+        (meshes, lines)
+    }
+
+    #[test]
+    fn t4_t5_preview_strip_follows_fill_toggle() {
+        let mut a = EditorApp::default();
+        let ga = a.document.ensure_char('H');
+        let mut glyph_h = Glyph::default();
+        glyph_h.width = 500.0;
+        glyph_h.contours.push(font_editor_core::rectangle((50.0, 0.0).into(), (450.0, 680.0).into()));
+        a.set_named_glyph_model(&ga, glyph_h);
+        a.spacing.text = "H".to_string();
+        a.spacing.preview_same = true;
+
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 120.0))),
+            ..Default::default()
+        };
+
+        // T4: fill = true -> non-empty filled Mesh, no outline LineSegments
+        a.fill = true;
+        let mut out_fill = ctx.run_ui(raw_input.clone(), |ui| {
+            a.draw_preview_strip(ui);
+        });
+        out_fill.textures_delta.clear();
+        let (fill_meshes, fill_lines) = count_meshes_and_lines(&out_fill.shapes);
+        assert!(fill_meshes >= 1, "T4: fill=true must emit a filled Mesh");
+        assert_eq!(fill_lines, 0, "T4: closed glyph with fill=true must not emit outline line segments");
+
+        // T5: fill = false -> outline LineSegments, no filled Mesh
+        a.fill = false;
+        let mut out_outline = ctx.run_ui(raw_input, |ui| {
+            a.draw_preview_strip(ui);
+        });
+        out_outline.textures_delta.clear();
+        let (outline_meshes, outline_lines) = count_meshes_and_lines(&out_outline.shapes);
+        assert_eq!(outline_meshes, 0, "T5: fill=false must not emit a filled Mesh");
+        assert!(outline_lines >= 4, "T5: fill=false must emit outline line segments");
     }
 }

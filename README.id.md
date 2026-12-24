@@ -1,6 +1,6 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.10.0
+# Aksera 0.10.1
 
 Editor proyek font Windows yang bekerja offline, dibuat dengan Rust dan egui.
 
@@ -10,15 +10,15 @@ Situs web: https://finarfin12.github.io/aksera/ Bahasa Indonesia dan Inggris bis
 
 Ambil rilis Windows 10/11 (x64) di [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest):
 
-- **Pemasang (`Aksera_0.10.0_x64-setup.exe`):** pasang per akun ke `%LOCALAPPDATA%\Programs\Aksera` tanpa hak administrator, menambah pintasan Start Menu (dan pintasan desktop bila dicentang), serta mendukung Bahasa Indonesia dan Inggris.
-- **ZIP portabel (`Aksera_0.10.0_x64-portable.zip`):** ekstrak di mana saja lalu jalankan `aksera.exe` (`aksera-mcp.exe` hanya dibutuhkan untuk menyambung Claude Desktop atau Codex). Tidak perlu dipasang dan tidak perlu hak administrator.
+- **Pemasang (`Aksera_0.10.1_x64-setup.exe`):** pasang per akun ke `%LOCALAPPDATA%\Programs\Aksera` tanpa hak administrator, menambah pintasan Start Menu (dan pintasan desktop bila dicentang), serta mendukung Bahasa Indonesia dan Inggris.
+- **ZIP portabel (`Aksera_0.10.1_x64-portable.zip`):** ekstrak di mana saja lalu jalankan `aksera.exe` (`aksera-mcp.exe` hanya dibutuhkan untuk menyambung Claude Desktop atau Codex). Tidak perlu dipasang dan tidak perlu hak administrator.
 
 ### Cek SHA-256
 
 Setiap rilis menyertakan `SHA256SUMS.txt`. Periksa hash berkas yang diunduh lewat PowerShell sebelum dijalankan:
 
 ```powershell
-Get-FileHash .\Aksera_0.10.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Aksera_0.10.1_x64-setup.exe -Algorithm SHA256
 ```
 
 Cocokkan hasilnya dengan baris yang sesuai di `SHA256SUMS.txt`.
@@ -72,7 +72,7 @@ Buka **Pengaturan Windows > Aplikasi > Aplikasi terpasang**, pilih **Aksera**, l
 - Menu Jendela menampilkan atau menyembunyikan tiap panel dan mengatur ulang tata letak. Tab menyembunyikan panel samping di layar kecil. Daftar tab, tampilan panel, tab grup, grup yang diciutkan dan lebar panel disimpan per pengguna di pengaturan aplikasi, tidak di UFO.
   - **Lima fitur AI, masing-masing punya saklar sendiri (`0.6.6`):** **Pengaturan › AI** menjelaskan untuk apa mesin AI dalam aplikasi dan arti tiap mode, lalu mendaftar Rencana AI (`Ctrl+K`), Tanya Tutor (**Bantuan › Tanya**), Pendapat Spasi (tab **Spasi**), Jelaskan temuan (tab **Periksa**), dan Tebak huruf dari foto (**Glyph › Impor huruf dari foto bebas...**), lengkap dengan fungsinya, cara membukanya, dan data yang dikirim. Tiap fitur bisa dimatikan sendiri-sendiri; fitur yang mati tidak pernah mengirim permintaan dari layar mana pun, dan semua yang tidak butuh AI tetap jalan. Pendapat Spasi dan Tebak huruf dari foto butuh mesin yang bisa membaca gambar, jadi ditolak di mode CLI langganan. Hanya satu permintaan AI berjalan dalam satu waktu.
   - **Teks contoh (`0.6.6`):** pratinjau Spasi dimulai dengan `The quick brown fox jumps over the lazy dog.`, dan strip Pratinjau mengecilkan teks (tidak di bawah 16 px) supaya satu kalimat penuh tetap terlihat.
-  - **Petunjuk huruf di Pratinjau (`0.7.0`):** huruf yang sudah digambar tampil sebagai garis tepi tipis, huruf yang belum digambar sebagai teks abu-abu. Arahkan kursor ke huruf untuk melihat apakah sudah digambar, belum digambar, atau belum ada di font; klik untuk membukanya (huruf yang belum ada ditambahkan dulu, sebagai satu langkah undo). Ikon **Ukur** (jangka) dan **Penggaris** (penggaris) di toolbar tidak lagi tertukar.
+  - **Petunjuk huruf di Pratinjau (`0.7.0`, diperbarui `0.10.1`):** huruf yang sudah digambar mengikuti sakelar **Isi / Fill** (terisi penuh dengan lubang counter transparan saat menyala, garis tepi tipis saat mati; kontur terbuka tetap tergambar sebagai garis), dan huruf yang belum digambar tampil sebagai teks abu-abu. Arahkan kursor ke huruf untuk melihat apakah sudah digambar, belum digambar, atau belum ada di font; klik untuk membukanya (huruf yang belum ada ditambahkan dulu, sebagai satu langkah undo). Grid sidebar **Glyphs**, kartu **Ikhtisar font** (termasuk pratinjau langsung Agent), dan pratinjau mini dock **Gaya** mengikuti sakelar **Fill** yang sama. Ikon **Ukur** (jangka) dan **Penggaris** (penggaris) di toolbar tidak lagi tertukar.
   - **Satu dialog berkas untuk Buka font dan Impor SVG (`0.6.7`):** kedua perintah hanya menampilkan pemilih berkas (tanpa pemilih folder proyek lebih dulu), dan membatalkannya tidak mengubah apa pun. Pemilih font menawarkan TTF, OTF, TTC, dan OTC. Membatalkan konfirmasi Buka atau Simpan sebagai tidak lagi mengubah tujuan Simpan. Impor font yang selesai bertanya dulu sebelum mengganti proyek yang punya perubahan belum disimpan; kalau dibatalkan, proyekmu tetap terbuka dan pesan menyebut folder tempat UFO hasil impor disimpan.
   - **Tanpa kata "UFO" di aplikasi (`0.6.8`):** menu, judul dialog, bantuan, dan pesan memakai kata "proyek" di bahasa Inggris dan Indonesia. Buka font dan Impor SVG punya judul dialog sendiri ("Pilih berkas font", "Pilih berkas SVG"), dan filter Simpan sebagai bernama "Proyek Aksera". Folder proyek tetap berakhiran `.ufo` dan proyek lama dibuka serta disimpan seperti biasa.
   - **Tanpa "UFO" di pesan galat juga (`0.6.9`):** gagal membuka, menyimpan, memulihkan, mengimpor, atau mengekspor tidak lagi menampilkan kalimat bawaan pustaka font; kata itu diganti "proyek" (di bahasa Inggris "project"). Folder proyek yang hilang menampilkan "Folder proyek tidak ditemukan. Mungkin sudah dipindah atau dihapus." beserta lokasinya, dan gagal membuka tidak mengubah dokumen yang sedang terbuka, lokasinya, maupun status belum tersimpannya. Nama folder dan akhiran `.ufo` tidak pernah diubah.

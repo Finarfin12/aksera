@@ -33,6 +33,7 @@ mod updater;
 mod update_ui;
 mod agent_brief_ui;
 mod agent_extras;
+mod agent_live;
 mod agent_panel;
 mod agent_skills_ui;
 mod agent_store;
@@ -117,6 +118,7 @@ impl EditorApp {
         let old=GlyphBuffer{glyph:std::mem::replace(&mut self.glyph,next.glyph),saved:std::mem::replace(&mut self.saved,next.saved),history:std::mem::replace(&mut self.history,next.history)};
         self.buffers.insert(std::mem::replace(&mut self.active_name,name),old);
         self.reset_selection();self.gesture=None;self.shape_start=None;self.stage.live_mirror=false;self.stage.mirror_partner=None;self.stage.measure_line=None;self.fit=true;
+        if !self.agent.live.is_empty() && !self.agent.live.auto_opening { self.agent.live.following = false; }
     }
     fn switch_char(&mut self,ch:char) {let before=self.document.find_char(ch).is_none().then(||self.snapshot());let name=self.document.ensure_char(ch);self.switch_glyph(name);if let Some(before)=before{self.stage.metadata_dirty=true;self.record_project(before);}}
     fn navigate(&mut self,delta:i32) {
@@ -188,8 +190,8 @@ impl EditorApp {
         if let Some(path)=self.stage.next_path.take(){self.path=path;}
         if matches!(op,Pending::Save){self.stage.settings.last_path=Some(self.path.clone());self.persist_settings();}
         match op {
-            Pending::New=>{self.notify(text::READY());self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.document=Document::default();self.glyph=Glyph::default();self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.path.clear();self.active_name="a".into();self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.reset_selection();self.fit=true;self.restore_tabs(true);self.agent_forget_unsaved();}
-            Pending::Open=>match Document::open(&PathBuf::from(self.path.trim())) {Ok((d,g))=>{self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.active_name=d.preferred_name().unwrap();self.document=d;self.glyph=g;self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.snap.metric_y=self.document.metrics();self.reset_selection();self.fit=true;self.notify(text::LOADED());self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.stage.settings.last_path=Some(self.path.clone());self.restore_tabs(false);self.persist_settings();self.agent_forget_unsaved();},Err(e)=>{self.path=previous_path;self.fail(e);}},
+            Pending::New=>{self.notify(text::READY());self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.document=Document::default();self.glyph=Glyph::default();self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.path.clear();self.active_name="a".into();self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.reset_selection();self.fit=true;self.restore_tabs(true);self.agent_forget_unsaved();self.agent.live.clear();}
+            Pending::Open=>match Document::open(&PathBuf::from(self.path.trim())) {Ok((d,g))=>{self.stage.project_past.clear();self.stage.project_future.clear();self.stage.base.clear();self.active_name=d.preferred_name().unwrap();self.document=d;self.glyph=g;self.saved=self.glyph.clone();self.history=History::default();self.buffers.clear();self.snap.metric_y=self.document.metrics();self.reset_selection();self.fit=true;self.notify(text::LOADED());self.stage.metadata_dirty=false;self.stage.info=stage2::Info::load(&self.document);self.stage.settings.last_path=Some(self.path.clone());self.restore_tabs(false);self.persist_settings();self.agent_forget_unsaved();self.agent.live.clear();},Err(e)=>{self.path=previous_path;self.fail(e);}},
             Pending::Save=>match self.save_all(){Ok(())=>{self.stage.save_error.clear();self.notify(text::SAVED());self.agent_follow_save(&previous_path,true);},Err(e)=>{self.agent_follow_save(&previous_path,false);self.stage.save_error=e.clone();if self.stage.info!=stage2::Info::load(&self.document)||self.stage.info.family.trim().is_empty()||self.stage.info.style.trim().is_empty(){self.stage.error=e.clone();self.stage.tab=1;}self.fail(e);}},
             Pending::Quit=>{},
             Pending::Clear=>{self.edit(|g|{g.contours.clear();g.components.clear();});self.reset_selection();},
@@ -203,7 +205,7 @@ impl EditorApp {
         if self.canvas_size!=rect.size() {self.fit=true;self.canvas_size=rect.size();}
         if self.fit {self.scale=((rect.height()-90.0)/1000.0).min((rect.width()-120.0)/700.0).clamp(0.08,2.0);self.pan=Vec2::new((rect.width()-600.0*self.scale)*0.5,-40.0-200.0*self.scale);self.fit=false;}
         let ctx=ui.ctx();let pointer=ctx.input(|i|i.pointer.interact_pos());let alt=ctx.input(|i|i.modifiers.alt);let shift=ctx.input(|i|i.modifiers.shift);let space=ctx.input(|i|i.key_down(egui::Key::Space));
-        if response.hovered() {let scroll=ctx.input(|i|i.smooth_scroll_delta.y);if scroll!=0.0 {self.zoom((scroll*0.003).exp(),pointer.unwrap_or(rect.center()),rect);}}
+        if response.hovered() {let scroll=ctx.input(|i|i.smooth_scroll_delta.y);if scroll!=0.0 {self.zoom((scroll*0.003).exp(),pointer.unwrap_or(rect.center()),rect);if !self.agent.live.is_empty(){self.agent.live.following=false;}}}
         self.zoom_box(ui,&response,rect,alt);
         if self.tool==Tool::Measure {
             if response.hovered(){ctx.set_cursor_icon(egui::CursorIcon::Crosshair);}
@@ -339,7 +341,7 @@ impl EditorApp {
             }
         }
         let pan_drag=response.dragged_by(egui::PointerButton::Middle)||((space||self.tool==Tool::Hand)&&response.dragged_by(egui::PointerButton::Primary));self.stage.cursor=if response.hovered(){pointer.map(|p|{let f=self.font(p,rect);(f.x,f.y)})}else{None};if self.tool==Tool::Hand&&response.hovered(){ctx.set_cursor_icon(if pan_drag{egui::CursorIcon::Grabbing}else{egui::CursorIcon::Grab});}
-        if pan_drag {self.pan+=ctx.input(|i|i.pointer.delta());}
+        if pan_drag {self.pan+=ctx.input(|i|i.pointer.delta());if !self.agent.live.is_empty(){self.agent.live.following=false;}}
         if self.tool==Tool::Eraser && self.stage.settings.pro {
             if response.hovered(){ctx.set_cursor_icon(egui::CursorIcon::Crosshair);}
             if !space && response.drag_started_by(egui::PointerButton::Primary){
@@ -487,13 +489,49 @@ impl EditorApp {
                 }
             }
         }
-        if !self.glyph.components.is_empty(){if let Some(mut resolved)=self.resolved_model(&self.active_name){resolved.contours.drain(0..self.glyph.contours.len());if self.fill{render::filled(&paint,&resolved,|p|self.screen(p,rect),ink);}else{render::outline(&paint,&resolved,|p|self.screen(p,rect),ink,1.2);}}}
-        if self.fill {render::filled(&paint,&self.glyph,|p|self.screen(p,rect),ink);}
+        let has_preview=self.agent.live.shapes.contains_key(&self.active_name);
+        let draw_ink=if has_preview {Color32::from_rgba_unmultiplied(ink.r(),ink.g(),ink.b(),65)}else{ink};
+        if !self.glyph.components.is_empty(){if let Some(mut resolved)=self.resolved_model(&self.active_name){resolved.contours.drain(0..self.glyph.contours.len());if self.fill{render::filled(&paint,&resolved,|p|self.screen(p,rect),draw_ink);}else{render::outline(&paint,&resolved,|p|self.screen(p,rect),draw_ink,1.2);}}}
+        if self.fill {render::filled(&paint,&self.glyph,|p|self.screen(p,rect),draw_ink);}
         for (ci,c) in self.glyph.contours.iter().enumerate() {
-            for i in 0..c.segments() {if let Some(b)=c.curve(i){let curve=egui::epaint::CubicBezierShape::from_points_stroke([self.screen(b.p0,rect),self.screen(b.p1,rect),self.screen(b.p2,rect),self.screen(b.p3,rect)],false,Color32::TRANSPARENT,Stroke::new(2.2,ink));paint.add(curve);}}
+            for i in 0..c.segments() {if let Some(b)=c.curve(i){let curve=egui::epaint::CubicBezierShape::from_points_stroke([self.screen(b.p0,rect),self.screen(b.p1,rect),self.screen(b.p2,rect),self.screen(b.p3,rect)],false,Color32::TRANSPARENT,Stroke::new(2.2,draw_ink));paint.add(curve);}}
             for (ni,n) in c.nodes.iter().enumerate(){let pos=self.screen(n.p,rect);let selected=self.selection.is_some_and(|t|t.c==ci&&t.n==ni);
                 if selected {for h in [n.incoming,n.outgoing].into_iter().flatten(){let hp=self.screen(h,rect);paint.line_segment([pos,hp],Stroke::new(1.1,accent));paint.circle_filled(hp,self.stage.settings.preferences.handle_size,accent);paint.circle_stroke(hp,self.stage.settings.preferences.handle_size,Stroke::new(1.0,bg));}}
-                let col=if selected {accent}else{ink};if n.smooth {paint.circle_filled(pos,self.stage.settings.preferences.point_size,col);paint.circle_stroke(pos,self.stage.settings.preferences.point_size,Stroke::new(1.0,bg));}else{paint.rect_filled(Rect::from_center_size(pos,Vec2::splat(self.stage.settings.preferences.point_size*2.)),1.0,col);}
+                let col=if selected {accent}else{draw_ink};if n.smooth {paint.circle_filled(pos,self.stage.settings.preferences.point_size,col);paint.circle_stroke(pos,self.stage.settings.preferences.point_size,Stroke::new(1.0,bg));}else{paint.rect_filled(Rect::from_center_size(pos,Vec2::splat(self.stage.settings.preferences.point_size*2.)),1.0,col);}
+            }
+        }
+        if has_preview {
+            let now=ctx.input(|i|i.time);
+            let animate=ctx.global_style().animation_time>0.0;
+            if let Some((preview,cursor,show_fill))=self.agent.live.glyph_frame(&self.active_name,now,animate) {
+                let p_col=agent_live::preview_color(self.dark);
+                if show_fill && self.fill {
+                    render::filled(&paint,&preview,|p|self.screen(p,rect),Color32::from_rgba_unmultiplied(p_col.r(),p_col.g(),p_col.b(),140));
+                }
+                render::outline(&paint,&preview,|p|self.screen(p,rect),p_col,2.4);
+                if let Some(pt)=cursor {
+                    agent_live::draw_agent_cursor(&paint,self.screen(pt,rect),text::get("AGENT_CURSOR_LABEL"),self.dark);
+                    ctx.request_repaint();
+                }
+            }
+            let badge_col=agent_live::preview_color(self.dark);
+            let badge_galley=paint.layout_no_wrap(text::get("AGENT_PREVIEW").to_string(),egui::FontId::proportional(11.0),Color32::WHITE);
+            let badge_size=badge_galley.size()+Vec2::new(12.0,6.0);
+            let badge_rect=Rect::from_min_size(Pos2::new(rect.right()-badge_size.x-10.0,rect.top()+10.0),badge_size);
+            paint.rect_filled(badge_rect,6.0,badge_col);
+            paint.galley(badge_rect.min+Vec2::new(6.0,3.0),badge_galley,Color32::WHITE);
+        }
+        if !self.agent.live.is_empty() && !self.agent.live.following {
+            let mut follow_clicked=false;
+            egui::Area::new(egui::Id::unique("agent-follow-btn"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(Pos2::new(rect.right()-120.0,rect.bottom()-38.0))
+                .show(ctx,|ui|{
+                    if ui.button(text::get("AGENT_FOLLOW")).clicked(){follow_clicked=true;}
+                });
+            if follow_clicked {
+                self.agent.live.following=true;
+                if let Some(target)=self.agent.live.follow_target(){self.agent_follow_glyph(target);}
             }
         }
         if let Some(ci)=self.active_contour {if let (Some(last),Some(p))=(self.glyph.contours[ci].nodes.last(),pointer.filter(|_|response.hovered())) {paint.line_segment([self.screen(last.p,rect),p],Stroke::new(1.0,accent));}}

@@ -112,6 +112,7 @@ fn real_ai_checks_its_drawing_with_a_picture() {
         reads_images: cli.image_input != CliImageInput::None,
         review: true,
         skills: Vec::new(),
+        active_glyph: None,
     };
     let cancel = AtomicBool::new(false);
     let (mut requests, mut pictured, mut out) = (0, 0, format!("cli={}\n", cli.id));

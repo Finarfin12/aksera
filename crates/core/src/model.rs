@@ -1,4 +1,4 @@
-use kurbo::{CubicBez, ParamCurve};
+use kurbo::{CubicBez, ParamCurve, ParamCurveArclen};
 pub use kurbo::Point;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +47,9 @@ impl Contour {
             (a.p.lerp(b.p, 1.0/3.0), a.p.lerp(b.p, 2.0/3.0))
         } else { (a.outgoing.unwrap_or(a.p), b.incoming.unwrap_or(b.p)) };
         Some(CubicBez::new(a.p,p1,p2,b.p))
+    }
+    pub fn curve_length(&self, i: usize) -> f64 {
+        self.curve(i).map_or(0.0, |c| c.arclen(0.5))
     }
     pub fn split(&mut self, i: usize, t: f64) -> Option<usize> {
         if !(0.001..0.999).contains(&t) { return None; }

@@ -1103,6 +1103,34 @@ fn codex_events(stdout: &str) -> Option<(Result<String, String>, Option<u64>)> {
     Some((answer, tokens))
 }
 
+fn cli_flag_supported(cmd: &str, version_args: &[String], help_args: &[&str], flag: &str) -> bool {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    let v_args = if version_args.is_empty() { vec!["--version".to_string()] } else { version_args.to_vec() };
+    let version = run_cli(cmd, &v_args, None, Duration::from_secs(5))
+        .ok()
+        .filter(|o| o.success)
+        .and_then(|o| o.stdout.lines().next().map(|l| l.trim().to_string()))
+        .unwrap_or_default();
+    let key = format!("{cmd}\0{version}\0{flag}");
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(&known) = guard.get(&key)
+    {
+        return known;
+    }
+    let h_args: Vec<String> = help_args.iter().map(|a| a.to_string()).collect();
+    let ok = run_cli(cmd, &h_args, None, Duration::from_secs(8))
+        .ok()
+        .filter(|o| o.success)
+        .is_some_and(|o| o.stdout.contains(flag) || o.stderr.contains(flag));
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, ok);
+    }
+    ok
+}
+
 /// One CLI run, with or without pictures: the answer, its tokens, and whether those
 /// tokens are an estimate. Claude Code and Codex are asked for structured output,
 /// which carries their own numbers.
@@ -1130,6 +1158,14 @@ fn run_cli_counted(
         args.insert(at, "--json".to_string());
     }
     crate::cli_models::add_model_args(cli, &mut args);
+    if codex {
+        let cfg = crate::cli_models::read_codex_top_config();
+        let has_flag = cli_flag_supported(&cli.command, &cli.version_args, &["exec", "--help"], "--ignore-user-config");
+        crate::cli_models::apply_codex_speed_args(cli, &mut args, &cfg, has_flag);
+    } else if stream {
+        let has_effort = cli_flag_supported(&cli.command, &cli.version_args, &["--help"], "--effort");
+        crate::cli_models::apply_claude_effort_args(cli, &mut args, has_effort);
+    }
     let input = if stream {
         args = claude_stream_args(&args);
         Some(claude_stream_input(prompt, images))

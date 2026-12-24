@@ -347,43 +347,144 @@ pub(crate) fn elapsed_text(ms: u64) -> String {
     text::get("AGENT_SECONDS").replace("{n}", &seconds)
 }
 
+/// True for read-only tools whose consecutive successful calls can merge into one row.
+pub(crate) fn is_read_step(step: &ToolStep) -> bool {
+    matches!(
+        step.tool.as_str(),
+        "get_glyph" | "render_glyph" | "get_spacing" | "get_kerning" | "list_glyphs" | "font_info" | "list_groups" | "run_checks" | "render_text"
+    )
+}
+
+/// Extract glyph name(s) referenced by a read tool call, for the expandable list.
+pub(crate) fn read_step_glyphs(step: &ToolStep) -> Vec<String> {
+    if let Some(name) = step.args["name"].as_str().filter(|s| !s.is_empty()) {
+        return vec![name.to_string()];
+    }
+    if let Some(ch) = step.args["char"].as_str().filter(|s| !s.is_empty()) {
+        return vec![ch.to_string()];
+    }
+    if let Some(arr) = step.args["glyphs"].as_array() {
+        return arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+    }
+    Vec::new()
+}
+
+/// Groups consecutive successful read calls of the same tool when there are 2 or more.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CardGroup<'a> {
+    Single(&'a Card),
+    ReadBatch { tool: &'static str, cards: Vec<&'a Card>, glyphs: Vec<String> },
+}
+
+pub(crate) fn group_cards(cards: &[Card]) -> Vec<CardGroup<'_>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < cards.len() {
+        let first = &cards[i];
+        if first.ok && is_read_step(&first.step) {
+            let mut j = i + 1;
+            while j < cards.len() && cards[j].ok && cards[j].step.tool == first.step.tool {
+                j += 1;
+            }
+            if j - i >= 2 {
+                let slice: Vec<&Card> = cards[i..j].iter().collect();
+                let mut glyphs = Vec::new();
+                for c in &slice {
+                    for g in read_step_glyphs(&c.step) {
+                        if !glyphs.contains(&g) {
+                            glyphs.push(g);
+                        }
+                    }
+                }
+                out.push(CardGroup::ReadBatch { tool: match first.step.tool.as_str() {
+                    "get_glyph" => "get_glyph",
+                    "render_glyph" => "render_glyph",
+                    "get_spacing" => "get_spacing",
+                    "get_kerning" => "get_kerning",
+                    "list_glyphs" => "list_glyphs",
+                    "font_info" => "font_info",
+                    "list_groups" => "list_groups",
+                    "run_checks" => "run_checks",
+                    _ => "render_text",
+                }, cards: slice, glyphs });
+                i = j;
+                continue;
+            }
+        }
+        out.push(CardGroup::Single(first));
+        i += 1;
+    }
+    out
+}
+
 /// The cards of a turn. Returns the glyph the user clicked.
 pub(crate) fn agent_cards(ui: &mut egui::Ui, cards: &[Card], glyphs: &[String]) -> Option<String> {
     let mut clicked = None;
-    for (i, card) in cards.iter().enumerate() {
-        ui.push_id(("card", i), |ui| {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    if card.ok {
-                        ui.label(ico::CHECK);
-                    } else {
-                        ui.colored_label(ui.visuals().warn_fg_color, ico::WARNING);
-                    }
-                    ui.small(step_line(&card.step));
-                    if !card.ok {
-                        ui.colored_label(ui.visuals().warn_fg_color, text::get("AGENT_STEP_FAILED"));
-                    }
+    for (i, group) in group_cards(cards).into_iter().enumerate() {
+        match group {
+            CardGroup::ReadBatch { tool, cards: batch, glyphs: read_names } => {
+                ui.push_id(("batch", i), |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let header = if matches!(tool, "get_glyph" | "render_glyph") && !read_names.is_empty() {
+                            format!("{} {}", ico::CHECK, text::get("AGENT_READ_GLYPHS").replace("{n}", &read_names.len().to_string()))
+                        } else {
+                            format!("{} {} ×{}", ico::CHECK, step_line(&batch[0].step), batch.len())
+                        };
+                        egui::CollapsingHeader::new(egui::RichText::new(header).small())
+                            .id_salt(("read-batch", i, batch.len()))
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    for name in &read_names {
+                                        if glyphs.contains(name) {
+                                            if ui.link(name).clicked() {
+                                                clicked = Some(name.clone());
+                                            }
+                                        } else {
+                                            ui.weak(name);
+                                        }
+                                    }
+                                });
+                            });
+                    });
                 });
-                if !card.changed.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        for name in card.changed.iter().take(CARD_NAMES) {
-                            // A glyph that only exists in the waiting change cannot be opened yet.
-                            if glyphs.contains(name) {
-                                if ui.link(name).clicked() {
-                                    clicked = Some(name.clone());
-                                }
+            }
+            CardGroup::Single(card) => {
+                ui.push_id(("card", i), |ui| {
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_wrapped(|ui| {
+                            if card.ok {
+                                ui.label(ico::CHECK);
                             } else {
-                                ui.weak(name);
+                                ui.colored_label(ui.visuals().warn_fg_color, ico::WARNING);
                             }
-                        }
-                        if card.changed.len() > CARD_NAMES {
-                            ui.weak(format!("+{}", card.changed.len() - CARD_NAMES));
+                            ui.small(step_line(&card.step));
+                            if !card.ok {
+                                ui.colored_label(ui.visuals().warn_fg_color, text::get("AGENT_STEP_FAILED"));
+                            }
+                        });
+                        if !card.changed.is_empty() {
+                            ui.horizontal_wrapped(|ui| {
+                                for name in card.changed.iter().take(CARD_NAMES) {
+                                    // A glyph that only exists in the waiting change cannot be opened yet.
+                                    if glyphs.contains(name) {
+                                        if ui.link(name).clicked() {
+                                            clicked = Some(name.clone());
+                                        }
+                                    } else {
+                                        ui.weak(name);
+                                    }
+                                }
+                                if card.changed.len() > CARD_NAMES {
+                                    ui.weak(format!("+{}", card.changed.len() - CARD_NAMES));
+                                }
+                            });
                         }
                     });
-                }
-            });
-        });
+                });
+            }
+        }
     }
     clicked
 }
@@ -472,4 +573,47 @@ pub(crate) fn agent_reply(
         }
     });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_card(tool: &str, name: &str, ok: bool) -> Card {
+        Card {
+            step: ToolStep { tool: tool.into(), args: serde_json::json!({ "name": name }) },
+            ok,
+            changed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn tb63_consecutive_read_cards_merge_into_one_row() {
+        let cards = vec![
+            read_card("get_glyph", "n", true),
+            read_card("get_glyph", "o", true),
+            read_card("get_glyph", "H", true),
+            read_card("get_glyph", "O", true),
+            read_card("get_glyph", "bad", false),
+            Card {
+                step: ToolStep { tool: "set_glyph_contours".into(), args: serde_json::json!({ "name": "a" }) },
+                ok: true,
+                changed: vec!["a".into()],
+            },
+            read_card("get_glyph", "a", true),
+        ];
+        let groups = group_cards(&cards);
+        assert_eq!(groups.len(), 4);
+        match &groups[0] {
+            CardGroup::ReadBatch { tool, cards: b, glyphs } => {
+                assert_eq!(*tool, "get_glyph");
+                assert_eq!(b.len(), 4);
+                assert_eq!(glyphs, &["n", "o", "H", "O"]);
+            }
+            _ => panic!("expected ReadBatch"),
+        }
+        assert!(matches!(groups[1], CardGroup::Single(c) if !c.ok));
+        assert!(matches!(groups[2], CardGroup::Single(c) if c.step.tool == "set_glyph_contours"));
+        assert!(matches!(groups[3], CardGroup::Single(c) if c.step.tool == "get_glyph"));
+    }
 }

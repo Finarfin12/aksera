@@ -116,6 +116,7 @@ fn turn(
         reads_images: false,
         review: false,
         skills: Vec::new(),
+        active_glyph: None,
     };
     out.push_str(&format!("\n== {mode:?}: {prompt}\n"));
     let outcome = run_turn(
@@ -222,6 +223,7 @@ fn real_ai_agent_reads_a_reference_picture() {
         reads_images: true,
         review: false,
         skills: Vec::new(),
+        active_glyph: None,
     };
     let mut requests = 0;
     let outcome = run_turn(

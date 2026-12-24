@@ -129,6 +129,7 @@ fn real_ai_draws_s_with_the_weight_of_o() {
         reads_images: false,
         review: false,
         skills: Vec::new(),
+        active_glyph: None,
     };
     let mut out = format!("cli={}\nprompt={}\n", cli.id, req.prompt);
     let outcome = run_turn(

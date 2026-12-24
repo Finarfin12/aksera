@@ -329,6 +329,8 @@ pub enum Progress {
     Step { now: usize, limit: usize },
     /// The finished work is about to be checked with a picture.
     Reviewing,
+    /// One choice of a multi-choice turn is about to start, counted from 1.
+    Variant { now: u8, total: u8 },
 }
 
 /// What became of the picture check of a turn.
@@ -400,6 +402,8 @@ pub struct TurnRequest {
     pub brief: String,
     /// The glyph currently open on the canvas, included in the `Context` block.
     pub active_glyph: Option<String>,
+    /// Option `(now, total)` when generating multiple independent choices from the same start font.
+    pub variant: Option<(u8, u8)>,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -711,6 +715,13 @@ fn user_prompt(
         );
     }
     head += &req.brief;
+    if let Some((now, total)) = req.variant
+        && total > 1
+    {
+        head += &format!(
+            "Option {now} of {total}: propose a distinct, well-proportioned interpretation that still fits the request and font brief.\n"
+        );
+    }
     head += &build_context_block(req, font);
     head += &format!("Request: {}\n", clip(rest, 4000));
     if req.reads_images && !req.references.is_empty() {
@@ -828,17 +839,19 @@ fn run_steps<'a>(
         let ai_started = Instant::now();
         let answer = ask(&AskRequest { system: &system, user: &user, images: pass.images });
         let ai_ms = ai_started.elapsed().as_millis() as u64;
+        if let Ok((_, cost)) = &answer {
+            run.tokens = run.tokens.saturating_add(*cost);
+        }
         if cancelled() {
             break;
         }
-        let (text, cost) = match answer {
+        let (text, _cost) = match answer {
             Ok(a) => a,
             Err(e) => {
                 run.status = TurnStatus::Failed(e);
                 break;
             }
         };
-        run.tokens = run.tokens.saturating_add(cost);
         let step = match parse_step(&text) {
             Ok(step) => step,
             Err(e) => {
@@ -1150,6 +1163,7 @@ pub(crate) mod tests {
             references: Vec::new(),
             brief: String::new(),
             active_glyph: None,
+            variant: None,
         }
     }
 

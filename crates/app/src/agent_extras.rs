@@ -48,6 +48,8 @@ pub(crate) struct Draft {
     pub prompt: String,
     pub mode: AgentMode,
     pub references: Vec<Reference>,
+    /// Number of independent choices requested (1, 2, or 3).
+    pub choices: u8,
 }
 
 impl Draft {

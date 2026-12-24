@@ -4,12 +4,13 @@
 use super::*;
 use egui_phosphor::regular as ico;
 use font_editor_agent::chat_agent::{
-    AgentMode, ApplyError, AskRequest, StagedChange, StagingFont, Progress, ReviewState, ToolStep, TurnOutcome, TurnRequest, TurnStatus,
+    AgentMode, ApplyError, AskRequest, StagingFont, Progress, ReviewState, ToolStep, TurnOutcome, TurnRequest, TurnStatus,
     run_turn,
 };
 use font_editor_agent::skills::{
     SKILLS, active_token, complete_token, mention_candidates, skill_candidates, split_skill,
 };
+use crate::agent_choices::{CHOICE_MAX, Choice, ChoiceAction, ChoiceSet, agent_choices_ui};
 use crate::agent_extras::{Card, Draft, Queued, Reference, ReplyAction, agent_cards, agent_reply, elapsed_text};
 use crate::agent_brief_ui::BriefForm;
 use crate::agent_skills_ui::SkillForm;
@@ -102,6 +103,8 @@ pub(crate) struct Chats {
 enum Event {
     Progress(Progress),
     Done(Box<TurnOutcome>),
+    ChoiceDone { index: u8, outcome: Box<TurnOutcome> },
+    BatchDone { cancelled: bool },
 }
 
 pub(crate) struct Running {
@@ -116,14 +119,19 @@ pub(crate) struct Running {
     progress: Option<Progress>,
     /// The result is being checked with a picture.
     reviewing: bool,
-}
-
-/// A change waiting for Apply.
-pub(crate) struct Pending {
-    change: StagedChange,
-    project: String,
-    chat: usize,
-    message: usize,
+    /// Current choice `(now, total)`.
+    variant: (u8, u8),
+    /// Completed choices so far in a multi-choice turn.
+    completed: Vec<Choice>,
+    /// Tokens spent by choices already completed in this run.
+    tokens_so_far: u64,
+    /// Last finished outcome metadata for summary display when stopped mid-batch.
+    last_work: Vec<ToolStep>,
+    last_flagged: Vec<String>,
+    last_review: ReviewState,
+    last_brief: Option<FontBrief>,
+    last_reply: String,
+    last_score: Option<(u32, u32)>,
 }
 
 /// The last applied change, the only one Undo can take back from the panel.
@@ -160,7 +168,8 @@ pub(crate) struct AgentState {
     estimated: Arc<AtomicBool>,
     pub(crate) examples: crate::agent_examples::ExampleState,
     pub(crate) live: crate::agent_live::LivePreview,
-    pub(crate) pending: Option<Pending>,
+    pub(crate) pending: Option<ChoiceSet>,
+    pub(crate) choices_count: u8,
     applied: Option<Applied>,
 }
 
@@ -188,6 +197,7 @@ impl Default for AgentState {
             examples: Default::default(),
             live: Default::default(),
             pending: None,
+            choices_count: 1,
             applied: None,
         }
     }
@@ -378,6 +388,11 @@ impl EditorApp {
             prompt: self.agent.input.trim().to_string(),
             mode: self.agent.mode,
             references: self.agent.references.clone(),
+            choices: if self.agent.mode == AgentMode::Agent {
+                self.agent.choices_count.clamp(1, CHOICE_MAX)
+            } else {
+                1
+            },
         }
     }
 
@@ -501,6 +516,7 @@ impl EditorApp {
             skills: self.agent.skills.clone(),
             brief: self.agent_brief().to_prompt(),
             active_glyph: (!self.stage.overview && !self.active_name.is_empty()).then(|| self.active_name.clone()),
+            variant: None,
         };
         let source = StagingFont::capture(self);
         let project = self.path.clone();
@@ -510,6 +526,7 @@ impl EditorApp {
             chats.current = 0;
         }
         let chat = chats.current;
+        let total = if req.mode == AgentMode::Agent { draft.choices.clamp(1, CHOICE_MAX) } else { 1 };
         let mut request = Message::new(true, prompt);
         request.attachments = draft.references.iter().map(|r| r.name.clone()).collect();
         chats.list[chat].push(request);
@@ -517,11 +534,59 @@ impl EditorApp {
         let stop = cancel.clone();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
-            let outcome = run_turn(source, &req, &stop, &mut ask, |step| {
-                let _ = tx.send(Event::Progress(step));
+            if total == 1 {
+                let outcome = run_turn(source, &req, &stop, &mut ask, |step| {
+                    let _ = tx.send(Event::Progress(step));
+                    repaint.request_repaint();
+                });
+                let _ = tx.send(Event::Done(Box::new(outcome)));
                 repaint.request_repaint();
-            });
-            let _ = tx.send(Event::Done(Box::new(outcome)));
+                return;
+            }
+            let mut used = req.tokens_used;
+            let mut cancelled = false;
+            for idx in 1..=total {
+                if stop.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    break;
+                }
+                if req.token_limit > 0 && used >= req.token_limit {
+                    break;
+                }
+                let _ = tx.send(Event::Progress(Progress::Variant { now: idx, total }));
+                repaint.request_repaint();
+                let mut variant_req = TurnRequest {
+                    mode: req.mode,
+                    prompt: req.prompt.clone(),
+                    history: req.history.clone(),
+                    english: req.english,
+                    pro: req.pro,
+                    ui_blocked: req.ui_blocked,
+                    tokens_used: used,
+                    token_limit: req.token_limit,
+                    reads_images: req.reads_images,
+                    review: req.review,
+                    skills: req.skills.clone(),
+                    references: req.references.clone(),
+                    brief: req.brief.clone(),
+                    active_glyph: req.active_glyph.clone(),
+                    variant: Some((idx, total)),
+                };
+                let outcome = run_turn(source.clone(), &variant_req, &stop, &mut ask, |step| {
+                    let _ = tx.send(Event::Progress(step));
+                    repaint.request_repaint();
+                });
+                used = used.saturating_add(outcome.tokens);
+                variant_req.tokens_used = used;
+                let was_cancelled = outcome.status == TurnStatus::Cancelled;
+                let _ = tx.send(Event::ChoiceDone { index: idx, outcome: Box::new(outcome) });
+                repaint.request_repaint();
+                if was_cancelled {
+                    cancelled = true;
+                    break;
+                }
+            }
+            let _ = tx.send(Event::BatchDone { cancelled });
             repaint.request_repaint();
         });
         self.agent.running = Some(Running {
@@ -534,25 +599,65 @@ impl EditorApp {
             cards: Vec::new(),
             progress: None,
             reviewing: false,
+            variant: (1, total),
+            completed: Vec::new(),
+            tokens_so_far: 0,
+            last_work: Vec::new(),
+            last_flagged: Vec::new(),
+            last_review: ReviewState::Off,
+            last_brief: None,
+            last_reply: String::new(),
+            last_score: None,
         });
         let project = self.path.clone();
         self.agent_save(&project);
         true
     }
 
-    /// Stop at once. The copy the worker edits is thrown away, so the font stays as it was.
+    /// Stop at once. Completed choices stay offered; the running choice is thrown away.
     pub(crate) fn agent_stop(&mut self) {
         let Some(run) = self.agent.running.take() else {
             return;
         };
         run.cancel.store(true, Ordering::SeqCst);
+        let kept = run.completed;
+        let tokens = run.tokens_so_far;
+        let duration_ms = run.started.elapsed().as_millis() as u64;
         if let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
             let mut message = Message::new(false, text::get("AGENT_STOPPED"));
             message.cards = run.cards;
+            message.tokens = tokens;
+            message.duration_ms = duration_ms;
+            message.estimated = self.agent.estimated.load(Ordering::Relaxed);
+            if !kept.is_empty() {
+                let first = &kept[0];
+                message.changed = first.changed.clone();
+                message.score = Some(first.score);
+                message.review = first.review;
+                message.state = ChangeState::Waiting;
+            }
             chat.push(message);
+            if !kept.is_empty() {
+                let msg_idx = chat.len() - 1;
+                let preview = kept[0].shapes.clone();
+                self.agent.pending = Some(ChoiceSet {
+                    project: run.project.clone(),
+                    chat: run.chat,
+                    message: msg_idx,
+                    choices: kept,
+                    selected: 0,
+                });
+                self.agent.live.replace_with_final(&run.project, run.chat, preview);
+            } else {
+                self.agent.live.clear();
+            }
+        } else {
+            self.agent.live.clear();
         }
         self.agent_hold_queue(&run.project, run.chat);
-        self.agent.live.clear();
+        if tokens > 0 {
+            self.ai_log_activity("agent", "agent", "STOPPED", tokens);
+        }
         self.agent.stopped.push(run.rx);
         self.agent_save(&run.project);
     }
@@ -563,6 +668,8 @@ impl EditorApp {
         self.agent.stopped.retain(|rx| loop {
             match rx.try_recv() {
                 Ok(Event::Done(out)) => late.push(out.tokens),
+                Ok(Event::ChoiceDone { outcome, .. }) => late.push(outcome.tokens),
+                Ok(Event::BatchDone { .. }) => break false,
                 Ok(_) => {}
                 Err(mpsc::TryRecvError::Empty) => break true,
                 Err(mpsc::TryRecvError::Disconnected) => break false,
@@ -579,11 +686,17 @@ impl EditorApp {
         let animate = ctx.global_style().animation_time > 0.0;
         let mut follow_open = None;
         let mut outcome = None;
+        let mut batch_done = None;
         let mut lost = false;
         if let Some(run) = self.agent.running.as_mut() {
             loop {
                 match run.rx.try_recv() {
                     Ok(Event::Progress(Progress::Step { .. })) => {}
+                    Ok(Event::Progress(Progress::Variant { now: v_now, total })) => {
+                        run.variant = (v_now, total);
+                        run.reviewing = false;
+                        run.progress = None;
+                    }
                     Ok(Event::Progress(Progress::ToolDone { step, ok, changed, shapes })) => {
                         run.cards.push(Card { step, ok, changed });
                         if ok && !shapes.is_empty() && run.project == self.path {
@@ -599,6 +712,37 @@ impl EditorApp {
                         run.progress = None;
                     }
                     Ok(Event::Progress(step)) => run.progress = Some(step),
+                    Ok(Event::ChoiceDone { index, outcome: out }) => {
+                        let out = *out;
+                        run.tokens_so_far = run.tokens_so_far.saturating_add(out.tokens);
+                        run.last_flagged = out.flagged;
+                        run.last_review = out.review;
+                        run.last_brief = out.brief;
+                        if !out.reply.is_empty() {
+                            run.last_reply = out.reply;
+                        }
+                        if !out.work.is_empty() {
+                            run.last_score = Some((out.check_before, out.check_after));
+                            run.last_work.extend(out.work);
+                        }
+                        if let Some(change) = out.change {
+                            let shapes = change.changed_shapes();
+                            run.completed.push(Choice {
+                                index,
+                                change,
+                                score: (out.check_before, out.check_after),
+                                changed: out.changed_glyphs,
+                                shapes,
+                                review: out.review,
+                            });
+                        }
+                        run.reviewing = false;
+                        run.progress = None;
+                    }
+                    Ok(Event::BatchDone { cancelled }) => {
+                        batch_done = Some(cancelled);
+                        break;
+                    }
                     Ok(Event::Done(out)) => {
                         outcome = Some(*out);
                         break;
@@ -645,7 +789,80 @@ impl EditorApp {
         {
             self.agent_finish(run, out);
         }
+        if let Some(cancelled) = batch_done
+            && let Some(run) = self.agent.running.take()
+        {
+            self.agent_finish_batch(run, cancelled);
+        }
         self.agent_pump(ctx);
+    }
+
+    fn agent_finish_batch(&mut self, run: Running, cancelled: bool) {
+        let Running {
+            project,
+            chat,
+            draft,
+            cards,
+            started,
+            completed,
+            tokens_so_far,
+            last_work,
+            last_flagged,
+            last_review,
+            last_brief,
+            last_reply,
+            last_score,
+            ..
+        } = run;
+        if cancelled {
+            self.agent_hold_queue(&project, chat);
+        }
+        let status = if cancelled { "STOPPED" } else if completed.is_empty() { "ERROR" } else { "OK" };
+        let summary = if cancelled {
+            text::get("AGENT_STOPPED").to_string()
+        } else if !last_reply.is_empty() {
+            last_reply
+        } else {
+            count_text("AGENT_CHOICES_READY", completed.len())
+        };
+        let mut message = Message::new(false, summary);
+        message.work = last_work;
+        message.cards = cards;
+        message.flagged = last_flagged;
+        message.score = last_score;
+        message.duration_ms = started.elapsed().as_millis() as u64;
+        message.tokens = tokens_so_far;
+        message.estimated = self.agent.estimated.load(Ordering::Relaxed);
+        message.review = last_review;
+        message.proposal = last_brief.map(Box::new);
+        if completed.is_empty() && !cancelled {
+            message.retry = Some(Box::new(draft));
+        }
+        if let Some(first) = completed.first() {
+            message.changed = first.changed.clone();
+            message.state = ChangeState::Waiting;
+        }
+        self.ai_log_activity("agent", &message.text.chars().take(80).collect::<String>(), status, tokens_so_far);
+        let Some(list) = self.agent.chats.get_mut(&project).and_then(|c| c.list.get_mut(chat)) else {
+            return;
+        };
+        list.push(message);
+        let index = list.len() - 1;
+        if !completed.is_empty() {
+            let preview = completed[0].shapes.clone();
+            self.agent.live.replace_with_final(&project, chat, preview);
+            // Multiple choices always wait for explicit user confirmation.
+            self.agent.pending = Some(ChoiceSet {
+                project: project.clone(),
+                chat,
+                message: index,
+                choices: completed,
+                selected: 0,
+            });
+        } else {
+            self.agent.live.clear();
+        }
+        self.agent_save(&project);
     }
 
     fn agent_finish(&mut self, run: Running, out: TurnOutcome) {
@@ -678,7 +895,7 @@ impl EditorApp {
         message.review = out.review;
         message.proposal = out.brief.map(Box::new);
         if out.change.is_some() {
-            message.changed = out.changed_glyphs;
+            message.changed = out.changed_glyphs.clone();
             message.state = ChangeState::Waiting;
         }
         self.ai_log_activity("agent", &message.text.chars().take(80).collect::<String>(), status, out.tokens);
@@ -688,11 +905,20 @@ impl EditorApp {
         list.push(message);
         let index = list.len() - 1;
         if let Some(change) = out.change {
+            let shapes = change.changed_shapes();
             // Keep preview identical to the offered result (after review or rollback).
-            self.agent.live.replace_with_final(&project, chat, change.changed_shapes());
+            self.agent.live.replace_with_final(&project, chat, shapes.clone());
             // Work cut off at the step limit is never applied without a look.
             let unfinished = out.status == TurnStatus::StepLimit;
-            self.agent.pending = Some(Pending { change, project: project.clone(), chat, message: index });
+            let choice = Choice {
+                index: 1,
+                change,
+                score: (out.check_before, out.check_after),
+                changed: out.changed_glyphs,
+                shapes,
+                review: out.review,
+            };
+            self.agent.pending = Some(ChoiceSet::single(project.clone(), chat, index, choice));
             if !unfinished && !self.agent_needs_confirm() {
                 self.agent_apply();
             }
@@ -702,17 +928,28 @@ impl EditorApp {
         self.agent_save(&project);
     }
 
-    /// Write the waiting change into the font as one undo step.
+    /// Write the selected waiting choice into the font as one undo step.
     pub(crate) fn agent_apply(&mut self) {
+        let selected = self.agent.pending.as_ref().map_or(0, |p| p.selected);
+        self.agent_apply_choice(selected);
+    }
+
+    /// Write one choice from the pending set into the font as one undo step.
+    /// If the font changed meanwhile, all choices are refused and discarded.
+    pub(crate) fn agent_apply_choice(&mut self, index: usize) {
         let Some(p) = self.agent.pending.take() else {
+            return;
+        };
+        let Some(choice) = p.choices.get(index) else {
             return;
         };
         let depth = self.stage.project_past.len();
         let result = if p.project != self.path || self.ai_permission == PermissionLevel::ReadOnly {
             Err(ApplyError::Stale)
         } else {
-            p.change.apply(self, "Agent")
+            choice.change.apply(self, "Agent")
         };
+        let applied_names = choice.changed.clone();
         let state = match result {
             Ok(()) => {
                 self.agent.applied = Some(Applied {
@@ -739,6 +976,9 @@ impl EditorApp {
         };
         if let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
             m.state = state;
+            if m.state == ChangeState::Applied {
+                m.changed = applied_names;
+            }
         }
         self.agent.live.clear();
         self.agent_save(&p.project);
@@ -982,7 +1222,16 @@ impl EditorApp {
                     show = agent_cards(ui, &run.cards, &glyphs).or(show.take());
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label(text::get(if run.reviewing { "AGENT_REVIEWING" } else { "AGENT_WORKING" }));
+                        let label_text = if run.reviewing {
+                            text::get("AGENT_REVIEWING").to_string()
+                        } else if run.variant.1 > 1 {
+                            text::get("AGENT_CHOICE_PROGRESS")
+                                .replace("{now}", &run.variant.0.to_string())
+                                .replace("{total}", &run.variant.1.to_string())
+                        } else {
+                            text::get("AGENT_WORKING").to_string()
+                        };
+                        ui.label(label_text);
                         ui.weak(elapsed_text(run.started.elapsed().as_millis() as u64));
                     });
                     match &run.progress {
@@ -992,7 +1241,7 @@ impl EditorApp {
                         Some(Progress::Tool(step)) => {
                             ui.weak(step_line(step));
                         }
-                        Some(Progress::Step { .. } | Progress::ToolDone { .. } | Progress::Reviewing) | None => {}
+                        Some(Progress::Step { .. } | Progress::ToolDone { .. } | Progress::Reviewing | Progress::Variant { .. }) | None => {}
                     }
                 }
             });
@@ -1012,10 +1261,30 @@ impl EditorApp {
         }
     }
 
-    /// The bar for the change that waits for Apply, or the last one applied.
+    /// The bar for the change or choices waiting for Apply, or the last one applied.
     fn agent_strip(&mut self, ui: &mut egui::Ui) {
         if !self.agent.notice.is_empty() {
             ui.colored_label(ui.visuals().warn_fg_color, &self.agent.notice);
+        }
+        if self.agent.pending.as_ref().is_some_and(|p| p.project == self.path && p.choices.len() > 1) {
+            let card_frame = self.card(ui);
+            let upm = self.document.upm();
+            let action = self.agent.pending.as_ref().and_then(|set| agent_choices_ui(ui, set, upm.into(), card_frame));
+            match action {
+                Some(ChoiceAction::Select(idx)) => {
+                    if let Some(set) = self.agent.pending.as_mut() {
+                        set.selected = idx;
+                        if let Some(choice) = set.choices.get(idx) {
+                            self.agent.live.replace_with_final(&set.project, set.chat, choice.shapes.clone());
+                        }
+                    }
+                }
+                Some(ChoiceAction::Apply(idx)) => self.agent_apply_choice(idx),
+                Some(ChoiceAction::Discard) => self.agent_discard(),
+                Some(ChoiceAction::Show(name)) => self.agent_show(&[name]),
+                None => {}
+            }
+            return;
         }
         let latest = self
             .agent_chat()
@@ -1223,6 +1492,18 @@ impl EditorApp {
                         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
                         if response.on_hover_text(name).clicked() {
                             self.agent.mode = mode;
+                        }
+                    }
+                    if self.agent.mode == AgentMode::Agent {
+                        let count = self.agent.choices_count.clamp(1, CHOICE_MAX);
+                        let text_label = text::get("AGENT_CHOICE_COUNT").replace("{n}", &count.to_string());
+                        let tip = text::get("AGENT_CHOICES");
+                        let response = ui.add(
+                            egui::Button::selectable(count > 1, text_label).min_size(egui::vec2(26.0, 28.0)),
+                        );
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+                        if response.on_hover_text(tip).clicked() {
+                            self.agent.choices_count = if count >= CHOICE_MAX { 1 } else { count + 1 };
                         }
                     }
                 });
@@ -2128,7 +2409,7 @@ mod tests {
         release.send(()).unwrap();
         wait(&mut app, &ctx);
         // TB-55: final preview matches StagedChange::after exactly.
-        let staged = app.agent.pending.as_ref().unwrap().change.changed_shapes();
+        let staged = app.agent.pending.as_ref().unwrap().active().unwrap().change.changed_shapes();
         assert_eq!(app.agent.live.shapes.get("A"), staged.iter().find(|(n, _)| n == "A").map(|(_, g)| g));
         app.agent_apply();
         // TB-56: Apply clears preview; one Undo restores original font.
@@ -2171,5 +2452,119 @@ mod tests {
         app.agent_follow_glyph("A".into());
         assert_eq!(app.active_name, "A");
         assert!(app.agent.live.following);
+    }
+
+    #[test]
+    fn tb21_tb22_tb25_three_choices_independent_apply_one_undo_and_count_tokens() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.agent.auto = true; // multiple choices always require confirmation
+        app.agent.choices_count = 3;
+        let before = StagingFont::capture(&app);
+        let depth = app.stage.project_past.len();
+        let counter = Arc::new(Mutex::new(0u64));
+        let counter_ref = counter.clone();
+        start(&mut app, &ctx, Box::new(move |ask| {
+            let mut n = counter_ref.lock().unwrap();
+            *n += 1;
+            let call = *n;
+            if call % 2 == 1 {
+                let side = 20 + ((call + 1) / 2) * 15;
+                assert!(ask.user.contains(&format!("Option {} of 3", (call + 1) / 2)));
+                Ok((format!(r#"{{"tool_calls":[{{"name":"set_spacing","arguments":{{"items":[{{"glyph":"A","left":{side},"right":{side}}}]}}}}]}}"#), 10))
+            } else {
+                Ok((r#"{"tool_calls":[],"final_reply":"done"}"#.to_string(), 5))
+            }
+        }));
+        wait(&mut app, &ctx);
+        let pending = app.agent.pending.as_ref().unwrap();
+        assert_eq!(pending.choices.len(), 3);
+        let w1 = pending.choices[0].shapes.iter().find(|(n, _)| n == "A").unwrap().1.width;
+        let w2 = pending.choices[1].shapes.iter().find(|(n, _)| n == "A").unwrap().1.width;
+        let w3 = pending.choices[2].shapes.iter().find(|(n, _)| n == "A").unwrap().1.width;
+        // TB-21: each choice started from the same untouched font and differs independently.
+        assert_ne!(w1, w2);
+        assert_ne!(w2, w3);
+        assert!(before.same_font(&StagingFont::capture(&app)));
+        // TB-25: all tokens from all 3 choices counted.
+        assert_eq!(app.agent_chat().last().unwrap().tokens, 45);
+        assert_eq!(app.ai.tokens_used_session, 45);
+
+        // TB-22: applying choice 2 writes only choice 2 in one Undo step.
+        app.agent_apply_choice(1);
+        assert_eq!(app.get_glyph("A").unwrap().width, w2);
+        assert_eq!(app.stage.project_past.len(), depth + 1);
+        app.agent_undo();
+        assert!(before.same_font(&StagingFont::capture(&app)));
+        assert_eq!(app.stage.project_past.len(), depth);
+    }
+
+    #[test]
+    fn tb23_stop_on_second_choice_keeps_first_choice_offered() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.agent.choices_count = 3;
+        let (at_second, wait_second) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let counter = Arc::new(Mutex::new(0u64));
+        let counter_ref = counter.clone();
+        start(&mut app, &ctx, Box::new(move |_| {
+            let mut n = counter_ref.lock().unwrap();
+            *n += 1;
+            let call = *n;
+            if call == 1 {
+                Ok((r#"{"tool_calls":[{"name":"set_spacing","arguments":{"items":[{"glyph":"A","left":45,"right":45}]}}]}"#.to_string(), 12))
+            } else if call == 2 {
+                Ok((r#"{"tool_calls":[],"final_reply":"first done"}"#.to_string(), 8))
+            } else {
+                at_second.send(()).ok();
+                gate.recv().ok();
+                Ok((r#"{"tool_calls":[],"final_reply":"cancelled"}"#.to_string(), 7))
+            }
+        }));
+        wait_second.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.poll_agent(&ctx);
+        app.agent_stop();
+        release.send(()).ok();
+        let started = Instant::now();
+        while !app.agent.stopped.is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+            app.poll_agent(&ctx);
+        }
+        let pending = app.agent.pending.as_ref().expect("choice 1 stays offered after Stop");
+        assert_eq!(pending.choices.len(), 1);
+        assert_eq!(pending.choices[0].index, 1);
+        // TB-25: tokens from choice 1 (20) and late stopped choice 2 (7) both count.
+        assert_eq!(app.ai.tokens_used_session, 27);
+        app.agent_apply();
+        assert_eq!(app.agent_chat().last().unwrap().state, ChangeState::Applied);
+    }
+
+    #[test]
+    fn tb24_font_edited_refuses_all_waiting_choices() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        app.agent.choices_count = 2;
+        let counter = Arc::new(Mutex::new(0u64));
+        let counter_ref = counter.clone();
+        start(&mut app, &ctx, Box::new(move |_| {
+            let mut n = counter_ref.lock().unwrap();
+            *n += 1;
+            if *n % 2 == 1 {
+                let side = 30 + *n * 5;
+                Ok((format!(r#"{{"tool_calls":[{{"name":"set_spacing","arguments":{{"items":[{{"glyph":"A","left":{side},"right":{side}}}]}}}}]}}"#), 5))
+            } else {
+                Ok((r#"{"tool_calls":[],"final_reply":"ok"}"#.to_string(), 5))
+            }
+        }));
+        wait(&mut app, &ctx);
+        assert_eq!(app.agent.pending.as_ref().unwrap().choices.len(), 2);
+        let mut glyph = app.get_glyph("A").unwrap();
+        glyph.width = 888.0;
+        app.set_glyph("A", glyph).unwrap();
+        let edited = StagingFont::capture(&app);
+        app.agent_apply_choice(0);
+        assert!(edited.same_font(&StagingFont::capture(&app)));
+        assert!(app.agent.pending.is_none());
+        assert_eq!(app.agent_chat().last().unwrap().state, ChangeState::Discarded);
+        assert_eq!(app.agent.notice, text::get("AGENT_STALE"));
     }
 }

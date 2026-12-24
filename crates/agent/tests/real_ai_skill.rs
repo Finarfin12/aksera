@@ -133,6 +133,7 @@ fn real_ai_opens_the_matching_skill() {
                 "Kern the pair A n by -20 units.",
             ),
         ],
+        active_glyph: None,
     };
     let mut out = format!("cli={}\nprompt={}\n", cli.id, req.prompt);
     let outcome = run_turn(

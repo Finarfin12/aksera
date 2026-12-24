@@ -857,5 +857,9 @@
   "AGENT_REVIEW_ROLLED_BACK": "Perbaikan setelah pemeriksaan menurunkan skor, jadi hasil sebelumnya yang dipakai.",
   "AGENT_REVIEW_NO_IMAGES": "Gambar hasil tidak diperiksa: AI ini tidak membaca gambar.",
   "AGENT_REVIEW_TOKEN_LIMIT": "Gambar hasil tidak diperiksa: batas token sesi sudah tercapai.",
-  "AGENT_REVIEW_FAILED": "Pemeriksaan gambar tidak selesai. Hasil sebelum diperiksa yang dipakai."
+  "AGENT_REVIEW_FAILED": "Pemeriksaan gambar tidak selesai. Hasil sebelum diperiksa yang dipakai.",
+  "AGENT_PREVIEW": "Pratinjau",
+  "AGENT_FOLLOW": "Ikuti Agent",
+  "AGENT_READ_GLYPHS": "Membaca {n} glyph",
+  "AGENT_CURSOR_LABEL": "Agent"
 }

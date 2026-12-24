@@ -857,5 +857,9 @@
   "AGENT_REVIEW_ROLLED_BACK": "The fix after the check lowered the score, so the earlier result is used.",
   "AGENT_REVIEW_NO_IMAGES": "The result picture was not checked: this AI does not read pictures.",
   "AGENT_REVIEW_TOKEN_LIMIT": "The result picture was not checked: the session token limit is reached.",
-  "AGENT_REVIEW_FAILED": "The picture check did not finish. The result from before it is used."
+  "AGENT_REVIEW_FAILED": "The picture check did not finish. The result from before it is used.",
+  "AGENT_PREVIEW": "Preview",
+  "AGENT_FOLLOW": "Follow Agent",
+  "AGENT_READ_GLYPHS": "Read {n} glyphs",
+  "AGENT_CURSOR_LABEL": "Agent"
 }

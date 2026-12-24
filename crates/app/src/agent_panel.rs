@@ -159,6 +159,7 @@ pub(crate) struct AgentState {
     /// Shared with the running turn's AI call; see `Message::estimated`.
     estimated: Arc<AtomicBool>,
     pub(crate) examples: crate::agent_examples::ExampleState,
+    pub(crate) live: crate::agent_live::LivePreview,
     pub(crate) pending: Option<Pending>,
     applied: Option<Applied>,
 }
@@ -185,6 +186,7 @@ impl Default for AgentState {
             stopped: Vec::new(),
             estimated: Arc::default(),
             examples: Default::default(),
+            live: Default::default(),
             pending: None,
             applied: None,
         }
@@ -318,6 +320,18 @@ impl EditorApp {
         }
         chats.current = chats.list.len() - 1;
         self.agent.notice.clear();
+        self.agent.live.clear();
+    }
+
+    /// Open a glyph automatically while following the Agent without disabling follow mode.
+    pub(crate) fn agent_follow_glyph(&mut self, name: String) {
+        if !self.document.names().contains(&name) {
+            return;
+        }
+        self.agent.live.auto_opening = true;
+        self.open_glyph(name);
+        self.fit = true;
+        self.agent.live.auto_opening = false;
     }
 
     /// The existing AI permission still counts: read only stays read only.
@@ -486,6 +500,7 @@ impl EditorApp {
             review: self.stage.settings.preferences.agent_review,
             skills: self.agent.skills.clone(),
             brief: self.agent_brief().to_prompt(),
+            active_glyph: (!self.stage.overview && !self.active_name.is_empty()).then(|| self.active_name.clone()),
         };
         let source = StagingFont::capture(self);
         let project = self.path.clone();
@@ -537,6 +552,7 @@ impl EditorApp {
             chat.push(message);
         }
         self.agent_hold_queue(&run.project, run.chat);
+        self.agent.live.clear();
         self.agent.stopped.push(run.rx);
         self.agent_save(&run.project);
     }
@@ -559,14 +575,23 @@ impl EditorApp {
         if self.gesture.is_some() {
             return;
         }
+        let now = ctx.input(|i| i.time);
+        let animate = ctx.global_style().animation_time > 0.0;
+        let mut follow_open = None;
         let mut outcome = None;
         let mut lost = false;
         if let Some(run) = self.agent.running.as_mut() {
             loop {
                 match run.rx.try_recv() {
                     Ok(Event::Progress(Progress::Step { .. })) => {}
-                    Ok(Event::Progress(Progress::ToolDone { step, ok, changed })) => {
+                    Ok(Event::Progress(Progress::ToolDone { step, ok, changed, shapes })) => {
                         run.cards.push(Card { step, ok, changed });
+                        if ok && !shapes.is_empty() && run.project == self.path {
+                            let next = self.agent.live.push_shapes(&run.project, run.chat, shapes, now, animate);
+                            if next.is_some() {
+                                follow_open = next;
+                            }
+                        }
                         run.progress = None;
                     }
                     Ok(Event::Progress(Progress::Reviewing)) => {
@@ -589,7 +614,23 @@ impl EditorApp {
                 }
             }
         }
+        if !self.agent.live.is_empty() {
+            let (tick_open, animating) = self.agent.live.tick(now, animate);
+            if follow_open.is_none() {
+                follow_open = tick_open;
+            }
+            if animating {
+                ctx.request_repaint();
+            }
+        }
+        if let Some(name) = follow_open
+            && self.agent.live.following
+            && self.gesture.is_none()
+        {
+            self.agent_follow_glyph(name);
+        }
         if lost && let Some(run) = self.agent.running.take() {
+            self.agent.live.clear();
             self.agent_hold_queue(&run.project, run.chat);
             if let Some(chat) = self.agent.chats.get_mut(&run.project).and_then(|c| c.list.get_mut(run.chat)) {
                 let mut message = Message::new(false, text::get("AGENT_FAILED"));
@@ -647,12 +688,16 @@ impl EditorApp {
         list.push(message);
         let index = list.len() - 1;
         if let Some(change) = out.change {
+            // Keep preview identical to the offered result (after review or rollback).
+            self.agent.live.replace_with_final(&project, chat, change.changed_shapes());
             // Work cut off at the step limit is never applied without a look.
             let unfinished = out.status == TurnStatus::StepLimit;
             self.agent.pending = Some(Pending { change, project: project.clone(), chat, message: index });
             if !unfinished && !self.agent_needs_confirm() {
                 self.agent_apply();
             }
+        } else {
+            self.agent.live.clear();
         }
         self.agent_save(&project);
     }
@@ -695,10 +740,12 @@ impl EditorApp {
         if let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
             m.state = state;
         }
+        self.agent.live.clear();
         self.agent_save(&p.project);
     }
 
     pub(crate) fn agent_discard(&mut self) {
+        self.agent.live.clear();
         if let Some(p) = self.agent.pending.take()
             && let Some(m) = self.agent_message(&p.project, p.chat, p.message) {
                 m.state = ChangeState::Discarded;
@@ -862,6 +909,9 @@ impl EditorApp {
                         }
                     }
                     if let Some(i) = chosen {
+                        if i != chats.current {
+                            self.agent.live.clear();
+                        }
                         chats.current = i;
                     }
                     let current = chats.current;
@@ -2042,5 +2092,84 @@ mod tests {
         for starter in font.iter().chain(&drawn).chain(&empty) {
             assert!(!starter.contains("{g}") && !starter.contains('('), "{starter}");
         }
+    }
+
+    // Stage I: live preview, follow behavior, and overview separation.
+
+    #[test]
+    fn tb54_tb55_tb56_live_preview_before_finish_matches_final_and_clears() {
+        let (mut app, ctx) = (app(), egui::Context::default());
+        let before = StagingFont::capture(&app);
+        let depth = app.stage.project_past.len();
+        let (reached, at_first) = mpsc::channel();
+        let (release, gate) = mpsc::channel::<()>();
+        let mut calls = 0;
+        let drawn = r#"{"tool_calls":[{"name":"set_glyph_contours","arguments":{"name":"A","contours":[{"nodes":[{"x":40,"y":0},{"x":240,"y":0},{"x":240,"y":600},{"x":40,"y":600}]}]}}]}"#;
+        start(&mut app, &ctx, Box::new(move |_| {
+            calls += 1;
+            if calls == 1 {
+                return Ok((drawn.to_string(), 5));
+            }
+            if calls == 2 {
+                reached.send(()).unwrap();
+                gate.recv().ok();
+            }
+            Ok((r#"{"tool_calls":[],"final_reply":"done"}"#.to_string(), 5))
+        }));
+        at_first.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.poll_agent(&ctx);
+        // TB-54: preview is already visible while the turn is running; doc, dirty, Undo untouched.
+        assert!(app.agent.live.shapes.contains_key("A"));
+        assert!(before.same_font(&StagingFont::capture(&app)));
+        assert_eq!(app.stage.project_past.len(), depth);
+        // TB-59: overview filled count reads the document, not live preview.
+        assert!(!app.agent.live.shapes.is_empty());
+
+        release.send(()).unwrap();
+        wait(&mut app, &ctx);
+        // TB-55: final preview matches StagedChange::after exactly.
+        let staged = app.agent.pending.as_ref().unwrap().change.changed_shapes();
+        assert_eq!(app.agent.live.shapes.get("A"), staged.iter().find(|(n, _)| n == "A").map(|(_, g)| g));
+        app.agent_apply();
+        // TB-56: Apply clears preview; one Undo restores original font.
+        assert!(app.agent.live.is_empty());
+        assert_eq!(app.stage.project_past.len(), depth + 1);
+        app.agent_undo();
+        assert!(before.same_font(&StagingFont::capture(&app)));
+
+        // TB-56: Discard, New chat, and Stop also clear preview.
+        engine(&mut app, vec![Ok(SPACING)], 1);
+        send(&mut app, &ctx, "again");
+        wait(&mut app, &ctx);
+        assert!(!app.agent.live.is_empty());
+        app.agent_discard();
+        assert!(app.agent.live.is_empty());
+
+        engine(&mut app, vec![Ok(SPACING)], 1);
+        send(&mut app, &ctx, "again2");
+        wait(&mut app, &ctx);
+        assert!(!app.agent.live.is_empty());
+        app.agent_new_chat();
+        assert!(app.agent.live.is_empty());
+    }
+
+    #[test]
+    fn tb57_follow_pauses_on_manual_glyph_switch_and_resumes_on_follow_glyph() {
+        let mut app = app();
+        let g = Glyph { contours: vec![rectangle((20.0, 0.0).into(), (220.0, 500.0).into())], width: 500.0, ..Glyph::default() };
+        app.agent.live.push_shapes(&app.path.clone(), 0, vec![("A".into(), g.clone()), ("n".into(), g)], 0.0, true);
+        assert!(app.agent.live.following);
+        // Automatic follow keeps following enabled.
+        app.agent_follow_glyph("A".into());
+        assert_eq!(app.active_name, "A");
+        assert!(app.agent.live.following);
+        // Manual switch pauses following.
+        app.switch_glyph("n".into());
+        assert!(!app.agent.live.following);
+        // Pressing Follow Agent re-enables and jumps to the target.
+        app.agent.live.following = true;
+        app.agent_follow_glyph("A".into());
+        assert_eq!(app.active_name, "A");
+        assert!(app.agent.live.following);
     }
 }

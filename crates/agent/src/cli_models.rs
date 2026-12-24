@@ -21,6 +21,152 @@ pub fn args_set_model(args: &[String]) -> bool {
         .any(|a| a == "--model" || a == "-m" || a.starts_with("--model=") || a.starts_with("-m="))
 }
 
+/// The three top-level keys Aksera reads from Codex's `config.toml`.
+/// Nothing else in the file is kept, logged, or returned in errors.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodexTopConfig {
+    pub model: Option<String>,
+    pub has_custom_provider: bool,
+    pub has_profile: bool,
+}
+
+/// Strip a quoted TOML string value (basic or literal) on a single line.
+fn parse_toml_string(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
+    }
+    if let Some(rest) = s.strip_prefix('\'') {
+        let end = rest.find('\'')?;
+        return Some(rest[..end].to_string());
+    }
+    None
+}
+
+/// Read only top-level `model`, `model_provider`, and `profile` keys.
+pub(crate) fn parse_codex_top_config(text: &str) -> CodexTopConfig {
+    let mut cfg = CodexTopConfig::default();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        // Only top-level keys belong here; stop at the first table header.
+        if trimmed.starts_with('[') {
+            break;
+        }
+        let Some((k, v)) = trimmed.split_once('=') else {
+            continue;
+        };
+        match k.trim() {
+            "model" => {
+                if let Some(val) = parse_toml_string(v)
+                    && valid_model(&val)
+                {
+                    cfg.model = Some(val);
+                }
+            }
+            "model_provider" => {
+                if parse_toml_string(v).is_some_and(|s| !s.trim().is_empty()) {
+                    cfg.has_custom_provider = true;
+                }
+            }
+            "profile" => {
+                if parse_toml_string(v).is_some_and(|s| !s.trim().is_empty()) {
+                    cfg.has_profile = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    cfg
+}
+
+pub(crate) fn read_codex_top_config() -> CodexTopConfig {
+    let path = std::env::var_os("CODEX_HOME")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .filter(|p| !p.is_empty())
+                .map(|h| std::path::PathBuf::from(h).join(".codex"))
+        })
+        .map(|d| d.join("config.toml"));
+    let Some(path) = path else {
+        return CodexTopConfig::default();
+    };
+    std::fs::read_to_string(path)
+        .map(|text| parse_codex_top_config(&text))
+        .unwrap_or_default()
+}
+
+fn args_set_reasoning_effort(args: &[String]) -> bool {
+    args.windows(2).any(|w| {
+        (w[0] == "-c" || w[0] == "--config") && w[1].starts_with("model_reasoning_effort")
+    }) || args
+        .iter()
+        .any(|a| a.starts_with("--config=model_reasoning_effort"))
+}
+
+/// Apply Codex speed flags (`--ignore-user-config`, `-c model_reasoning_effort="medium"`)
+/// while preserving the user's top-level model and falling back when custom provider or
+/// profile is set.
+pub(crate) fn apply_codex_speed_args(
+    cli: &UserCli,
+    args: &mut Vec<String>,
+    cfg: &CodexTopConfig,
+    supports_ignore_user_config: bool,
+) {
+    if !supports_ignore_user_config || cfg.has_custom_provider || cfg.has_profile {
+        return;
+    }
+    let Some(exec_idx) = args.iter().position(|a| a == "exec") else {
+        return;
+    };
+    let mut at = exec_idx + 1;
+    if !args.iter().any(|a| a == "--ignore-user-config") {
+        args.insert(at, "--ignore-user-config".to_string());
+        at += 1;
+    }
+    if !args_set_reasoning_effort(&cli.prompt_args) {
+        args.splice(
+            at..at,
+            ["-c".to_string(), "model_reasoning_effort=\"medium\"".to_string()],
+        );
+        at += 2;
+    }
+    if cli.selected_model.is_none()
+        && !args_set_model(&cli.prompt_args)
+        && let Some(model) = cfg.model.as_deref().filter(|m| valid_model(m))
+    {
+        args.splice(at..at, ["--model".to_string(), model.to_string()]);
+    }
+}
+
+/// Apply Claude Code `--effort medium` when supported and not already set by the user.
+pub(crate) fn apply_claude_effort_args(
+    cli: &UserCli,
+    args: &mut Vec<String>,
+    supports_effort: bool,
+) {
+    if !supports_effort {
+        return;
+    }
+    if cli
+        .prompt_args
+        .iter()
+        .any(|a| a == "--effort" || a.starts_with("--effort="))
+        || args
+            .iter()
+            .any(|a| a == "--effort" || a.starts_with("--effort="))
+    {
+        return;
+    }
+    args.extend(["--effort".to_string(), "medium".to_string()]);
+}
+
 /// Adds `--model <chosen>` to the arguments of one run, or leaves them as they are.
 pub(crate) fn add_model_args(cli: &UserCli, args: &mut Vec<String>) {
     let Some(model) = cli.selected_model.as_deref().filter(|m| valid_model(m)) else {
@@ -279,5 +425,94 @@ mod tests {
             .0;
         assert_eq!(text.matches("--model demo-fast").count(), 1, "{text}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tb61_codex_speed_args_preserve_model_and_respect_custom_config() {
+        let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        let cli = UserCli {
+            model_list: CliModelList::Codex,
+            prompt_args: words("exec --skip-git-repo-check --ephemeral --sandbox read-only -"),
+            ..plain("codex")
+        };
+        let cfg = parse_codex_top_config(
+            "# comment\nmodel = \"gpt-demo\"\nmodel_reasoning_effort = \"xhigh\"\napi_key = \"SECRET-VALUE\"\n[mcp_servers.x]\ncommand = \"node\"\nprofile = \"ignored-in-table\"\n",
+        );
+        assert_eq!(
+            cfg,
+            CodexTopConfig {
+                model: Some("gpt-demo".into()),
+                has_custom_provider: false,
+                has_profile: false,
+            }
+        );
+        // Secret values and table keys never enter CodexTopConfig.
+        assert!(!format!("{cfg:?}").contains("SECRET"));
+
+        let mut args = cli.prompt_args.clone();
+        apply_codex_speed_args(&cli, &mut args, &cfg, true);
+        assert_eq!(args.iter().filter(|a| *a == "--ignore-user-config").count(), 1);
+        assert_eq!(args.iter().filter(|a| *a == "model_reasoning_effort=\"medium\"").count(), 1);
+        assert_eq!(args.iter().filter(|a| *a == "--model").count(), 1);
+        assert!(args.windows(2).any(|w| w == ["--model", "gpt-demo"]));
+
+        // User's selected_model wins over config.toml model.
+        let mut chosen = cli.clone();
+        chosen.selected_model = Some("demo-alt".into());
+        let mut args = chosen.prompt_args.clone();
+        add_model_args(&chosen, &mut args);
+        apply_codex_speed_args(&chosen, &mut args, &cfg, true);
+        assert_eq!(args.iter().filter(|a| *a == "--model").count(), 1);
+        assert!(args.windows(2).any(|w| w == ["--model", "demo-alt"]));
+
+        // Custom provider or profile keeps user config untouched.
+        for raw in [
+            "model = \"gpt-demo\"\nmodel_provider = \"custom\"\n",
+            "model = \"gpt-demo\"\nprofile = \"work\"\n",
+        ] {
+            let custom = parse_codex_top_config(raw);
+            let mut args = cli.prompt_args.clone();
+            apply_codex_speed_args(&cli, &mut args, &custom, true);
+            assert_eq!(args, cli.prompt_args, "{raw}");
+        }
+
+        // User's own reasoning effort flag is not duplicated.
+        let mut own = cli.clone();
+        own.prompt_args = words("exec -c model_reasoning_effort=\"high\" -");
+        let mut args = own.prompt_args.clone();
+        apply_codex_speed_args(&own, &mut args, &cfg, true);
+        assert!(!args.iter().any(|a| a == "model_reasoning_effort=\"medium\""));
+        assert_eq!(args.iter().filter(|a| *a == "--ignore-user-config").count(), 1);
+    }
+
+    #[test]
+    fn tb62_older_codex_without_ignore_flag_uses_old_args_and_claude_effort() {
+        let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+        let codex = UserCli {
+            model_list: CliModelList::Codex,
+            prompt_args: words("exec --ephemeral -"),
+            ..plain("codex")
+        };
+        let cfg = parse_codex_top_config("model = \"gpt-demo\"\n");
+        let mut args = codex.prompt_args.clone();
+        apply_codex_speed_args(&codex, &mut args, &cfg, false);
+        assert_eq!(args, codex.prompt_args);
+
+        let claude = UserCli {
+            model_list: CliModelList::Claude,
+            prompt_args: words("-p --safe-mode"),
+            ..plain("claude")
+        };
+        let mut args = claude.prompt_args.clone();
+        apply_claude_effort_args(&claude, &mut args, true);
+        assert_eq!(args, words("-p --safe-mode --effort medium"));
+        apply_claude_effort_args(&claude, &mut args, true);
+        assert_eq!(args.iter().filter(|a| *a == "--effort").count(), 1);
+
+        let mut own_effort = claude.clone();
+        own_effort.prompt_args = words("-p --effort high --safe-mode");
+        let mut args = own_effort.prompt_args.clone();
+        apply_claude_effort_args(&own_effort, &mut args, true);
+        assert_eq!(args, own_effort.prompt_args);
     }
 }

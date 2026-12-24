@@ -342,7 +342,7 @@ impl EditorApp {
         let p_fg = if self.dark { Color32::from_rgb(225, 228, 234) } else { Color32::from_rgb(35, 38, 44) };
         ui.painter().rect_filled(p_rect, 4.0, p_bg);
         if preview_g.bounds().is_some() {
-            render::thumbnail(ui.painter(), &preview_g, p_rect.shrink(6.0), p_fg);
+            render::thumbnail(ui.painter(), &preview_g, p_rect.shrink(6.0), p_fg, self.fill);
         }
 
         ui.add_space(6.0);

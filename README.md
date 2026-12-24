@@ -1,6 +1,6 @@
 ![Aksera](assets/branding/aksera-long-4-terang-transparan-960.png)
 
-# Aksera 0.10.0
+# Aksera 0.10.1
 
 Offline Windows font project editor, built with Rust and egui.
 
@@ -10,15 +10,15 @@ Website: https://finarfin12.github.io/aksera/ Switch between English and Indones
 
 Get the Windows 10/11 (x64) release from [GitHub Releases](https://github.com/Finarfin12/aksera/releases/latest):
 
-- **Installer (`Aksera_0.10.0_x64-setup.exe`):** installs per account to `%LOCALAPPDATA%\Programs\Aksera` without administrator rights, adds a Start Menu shortcut (optional desktop shortcut), and offers English or Indonesian.
-- **Portable ZIP (`Aksera_0.10.0_x64-portable.zip`):** extract anywhere and run `aksera.exe` (`aksera-mcp.exe` is only needed to connect Claude Desktop or Codex). No installation or administrator rights are required.
+- **Installer (`Aksera_0.10.1_x64-setup.exe`):** installs per account to `%LOCALAPPDATA%\Programs\Aksera` without administrator rights, adds a Start Menu shortcut (optional desktop shortcut), and offers English or Indonesian.
+- **Portable ZIP (`Aksera_0.10.1_x64-portable.zip`):** extract anywhere and run `aksera.exe` (`aksera-mcp.exe` is only needed to connect Claude Desktop or Codex). No installation or administrator rights are required.
 
 ### Verify SHA-256
 
 Every release includes `SHA256SUMS.txt`. Check the downloaded file in PowerShell before running it:
 
 ```powershell
-Get-FileHash .\Aksera_0.10.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\Aksera_0.10.1_x64-setup.exe -Algorithm SHA256
 ```
 
 Compare the printed hash with the matching line in `SHA256SUMS.txt`.
@@ -72,7 +72,7 @@ Open **Windows Settings > Apps > Installed apps**, select **Aksera**, and choose
 - The Window menu shows or hides each panel and resets the layout. Tab hides the dock on small screens. Tab list, panel visibility, group tabs, collapsed groups and dock width are stored per user in the application settings, never in the UFO.
   - **Five AI features, each with its own switch (`0.6.6`):** **Settings › AI** explains what the in-app engine is for and what each mode means, then lists AI plan (`Ctrl+K`), Ask Tutor (**Help › Ask**), Spacing feedback (**Spacing** tab), Explain finding (**Check** tab), and Guess letters from photo (**Glyph › Import letters from free photo...**), each with what it does, where to open it, and what it sends. Each feature can be turned off on its own; a turned-off feature never sends a request from any screen, and everything that does not need AI keeps working. Spacing feedback and Guess letters from photo need an engine that reads images, so they are refused in subscription CLI mode. Only one AI request runs at a time.
   - **Sample text (`0.6.6`):** the Spacing preview starts with `The quick brown fox jumps over the lazy dog.`, and the Preview strip shrinks the text (never below 16 px) so the whole sentence stays visible.
-  - **Letter hints in the Preview (`0.7.0`):** drawn letters appear as thin outlines and undrawn letters as gray text. Hover a letter to see whether it is drawn, not drawn yet, or not in the font yet; click it to open it (a missing letter is added first, as one undo step). The toolbar icons of **Measure** (dividers) and **Ruler** (ruler) are no longer swapped.
+  - **Letter hints in the Preview (`0.7.0`, updated `0.10.1`):** drawn letters follow the **Fill** toggle (filled with transparent counters when **Fill** is on, thin outlines when off; open contours stay stroked), and undrawn letters appear as gray text. Hover a letter to see whether it is drawn, not drawn yet, or not in the font yet; click it to open it (a missing letter is added first, as one undo step). The **Glyphs** sidebar, **Font overview** cards (including live Agent previews), and **Style** dock mini preview follow the same **Fill** toggle. The toolbar icons of **Measure** (dividers) and **Ruler** (ruler) are no longer swapped.
   - **One file dialog for Open font and Import SVG (`0.6.7`):** both commands show only the file picker (no project folder picker first), and cancelling it changes nothing. The font picker offers TTF, OTF, TTC and OTC. Cancelling an Open or Save as confirmation no longer changes where Save writes. A finished font import asks before it replaces a project with unsaved changes; if you cancel, your project stays open and the message tells you where the imported UFO was saved.
   - **No "UFO" wording in the app (`0.6.8`):** menus, dialog titles, help and messages say "project" in English and Indonesian. Open font and Import SVG have their own dialog titles ("Choose a font file", "Choose an SVG file"), and the Save as filter is named "Aksera project". Project folders still end in `.ufo` and old projects open and save the same way.
   - **No "UFO" in error messages either (`0.6.9`):** a failed open, save, recovery, import or export no longer shows the font library's own wording; the word becomes "project". A missing project folder says "The project folder was not found. It may have been moved or deleted." next to its location, and a failed open leaves the current document, its location and its unsaved state untouched. Folder names and the `.ufo` suffix are never altered.

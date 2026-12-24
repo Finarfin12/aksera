@@ -177,11 +177,11 @@ impl EditorApp {
                     let preview_glyph=name.as_ref().and_then(|n|self.agent.live.shapes.get(n));
                     if let Some(pg)=preview_glyph {
                         let p_col=crate::agent_live::preview_color(self.dark);
-                        render::thumbnail(ui.painter(),pg,rect.shrink(5.0),p_col);
+                        render::thumbnail(ui.painter(),pg,rect.shrink(5.0),p_col,self.fill);
                         ui.painter().rect_stroke(rect.shrink(2.0),4.0,Stroke::new(1.5,p_col),egui::StrokeKind::Inside);
                         ui.painter().circle_filled(Pos2::new(rect.left()+6.0,rect.top()+6.0),3.0,p_col);
                     }
-                    else if let Some(g)=model.filter(|g|g.node_count()>0) {render::thumbnail(ui.painter(),&g,rect.shrink(5.0),ui.visuals().text_color());}
+                    else if let Some(g)=model.filter(|g|g.node_count()>0) {render::thumbnail(ui.painter(),&g,rect.shrink(5.0),ui.visuals().text_color(),self.fill);}
                     else if self.system_guide.available() {ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,ch.to_string(),egui::FontId::new(tile*0.95,egui::FontFamily::Name("guide-system".into())),if self.dark{Color32::from_rgb(78,80,85)}else{Color32::from_rgb(197,199,203)});}
                     else {ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,ch.to_string(),egui::FontId::proportional(tile*0.72),ui.visuals().weak_text_color());}
                     let err_tip = name.as_deref().and_then(|n| self.glyph_error_tooltip(n));

@@ -1,3 +1,9 @@
+# 0.10.1, 2026-12-24
+
+- **Filled / Outline preview synchronization (`crates/app/src/render.rs`, `panels.rs`, `style_ui.rs`, `spacing.rs`):** the bottom **Preview** strip, the **Glyphs** sidebar grid, **Font overview** cards (including live Agent previews), and the **Style** dock mini preview now follow the existing **Fill** toggle (`self.fill`) instead of always drawing outlines. Closed contours use even-odd scan conversion (`render::filled`) so inner counters stay transparent; open contours (`!c.closed`) stay visible as stroked curves even while **Fill** is active. `draw_preview_strip` caches each resolved glyph model once per distinct character.
+- **Release license script (`packaging/third_party_licenses.ps1`):** added `BSL-1.0` to `$AllowedLicenses` so release packaging passes cleanly with current dependencies.
+- **Tests:** added T1–T3 (`render::thumbnail` fill/outline and open contours) and T4–T5 (`draw_preview_strip` fill/outline).
+
 # 0.10.0, 2026-12-24
 
 - **Quality evaluation (`crates/agent/tests/real_ai_eval.rs`, ignored):** 12 fixed prompts (6 draw: `L, C, T, o, S, n`; 3 spacing; 3 kerning) run 3 times each with and without picture review via Claude Code CLI (72 runs total). Both modes passed 36/36; picture review stayed equal or tighter on median error (draw **0.0** vs 0.3, spacing **0.0** vs 0.0, kerning **0.0** vs 0.0; on `S` stem diff dropped from 16.2/5.6/0.9 to 0.2/0.1/0.0) with no visual regression, so **Check results with a picture** remains on by default.
